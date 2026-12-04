@@ -1,7 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { PoolClient } from "pg";
 import {
   SHARES_OUTSTANDING,
   TRANSFER_COLUMNS,
@@ -19,25 +16,12 @@ import {
   type RegisterEvent,
   type RegisterEventSource,
 } from "@/lib/data/register-log";
+import { AURORA_REGISTER_ID, getRegisterInfo } from "@/lib/data/registers";
+import { generatePortfolioShareholders } from "@/lib/data/portfolio-registers";
+import { ensureSchema, getPool, lockRegister, query, queryOne, type Db } from "@/lib/data/pg";
+import { testInboxList } from "@/lib/data/test-inboxes";
 
-const LEGACY_DB_PATH = path.join(process.cwd(), "data", "aurora-register.sqlite");
-const DB_PATH = path.join(os.homedir(), ".aurora-as", "aurora-register.sqlite");
-
-function migrateLegacyDb() {
-  if (!existsSync(LEGACY_DB_PATH) || existsSync(DB_PATH)) return;
-  mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  copyFileSync(LEGACY_DB_PATH, DB_PATH);
-}
-
-function removeWatchedDbArtifacts() {
-  for (const file of [LEGACY_DB_PATH, `${LEGACY_DB_PATH}-wal`, `${LEGACY_DB_PATH}-shm`]) {
-    try {
-      if (existsSync(file)) unlinkSync(file);
-    } catch {
-      /* file may still be locked by a stale connection */
-    }
-  }
-}
+type RegisterMeta = Pick<AuroraEquityRegister, "name" | "orgNr" | "asOf" | "shareClass">;
 
 type HolderRow = {
   id: string;
@@ -60,7 +44,7 @@ type HolderRow = {
   stake_text: string;
   pct: number;
   cum_pct: number;
-  transfers_json: string;
+  transfers_json: unknown;
 };
 
 type EventRow = {
@@ -82,7 +66,10 @@ type EventRow = {
   audit_hash: string;
 };
 
-const FIELD_ALIASES: Record<string, "name" | "firstName" | "investorId" | "address" | "address2" | "postalCode" | "city" | "country" | "email" | "shares" | "openingShares"> = {
+const FIELD_ALIASES: Record<
+  string,
+  "name" | "firstName" | "investorId" | "address" | "address2" | "postalCode" | "city" | "country" | "email" | "shares" | "openingShares"
+> = {
   name: "name",
   first_name: "firstName",
   firstName: "firstName",
@@ -103,94 +90,26 @@ const FIELD_ALIASES: Record<string, "name" | "firstName" | "investorId" | "addre
 
 const TRANSFER_KEYS = new Set<string>(TRANSFER_COLUMNS.map((c) => c.key));
 
-const globalForDb = globalThis as { __auroraRegisterDb?: DatabaseSync; __auroraRegisterDbPath?: string };
+function metaFor(registerId: string): RegisterMeta {
+  const info = getRegisterInfo(registerId);
+  if (!info || registerId === AURORA_REGISTER_ID) return auroraEquity;
+  return { name: info.name, orgNr: info.orgNr, asOf: info.asOf, shareClass: info.shareClass };
+}
 
-function getDb() {
-  if (globalForDb.__auroraRegisterDb && globalForDb.__auroraRegisterDbPath === DB_PATH) {
-    return globalForDb.__auroraRegisterDb;
+function requireRegister(registerId: string) {
+  if (!getRegisterInfo(registerId)) throw new Error(`Unknown register "${registerId}".`);
+}
+
+function parseTransfers(raw: unknown): Shareholder["transfers"] {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Shareholder["transfers"];
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw || "{}");
+    } catch {
+      return {};
+    }
   }
-  try {
-    globalForDb.__auroraRegisterDb?.close();
-  } catch {
-    /* previous connection may already be closed */
-  }
-  migrateLegacyDb();
-  mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const db = new DatabaseSync(DB_PATH);
-  db.exec("PRAGMA journal_mode = DELETE;");
-  db.exec("PRAGMA foreign_keys = ON;");
-  removeWatchedDbArtifacts();
-  globalForDb.__auroraRegisterDbPath = DB_PATH;
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS register_meta (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      name TEXT NOT NULL,
-      org_nr TEXT NOT NULL,
-      as_of TEXT NOT NULL,
-      share_class TEXT NOT NULL,
-      shares_outstanding INTEGER NOT NULL,
-      holders INTEGER NOT NULL,
-      companies INTEGER NOT NULL,
-      persons INTEGER NOT NULL,
-      company_shares_pct REAL NOT NULL,
-      largest_id TEXT,
-      largest_name TEXT,
-      largest_pct REAL,
-      top10_pct REAL NOT NULL,
-      countries INTEGER NOT NULL,
-      domestic_pct REAL NOT NULL,
-      registered INTEGER NOT NULL,
-      updated_at TEXT NOT NULL,
-      updated_by TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS shareholders (
-      id TEXT PRIMARY KEY,
-      rank INTEGER NOT NULL,
-      kind TEXT NOT NULL,
-      name TEXT NOT NULL,
-      first_name TEXT NOT NULL,
-      display_name TEXT NOT NULL,
-      investor_id TEXT NOT NULL,
-      org_nr TEXT,
-      contact TEXT,
-      address TEXT NOT NULL,
-      address2 TEXT NOT NULL,
-      postal_code TEXT NOT NULL,
-      city TEXT NOT NULL,
-      country TEXT NOT NULL,
-      email TEXT NOT NULL,
-      shares INTEGER NOT NULL,
-      opening_shares INTEGER,
-      stake_text TEXT NOT NULL,
-      pct REAL NOT NULL,
-      cum_pct REAL NOT NULL,
-      transfers_json TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS register_events (
-      id TEXT PRIMARY KEY,
-      at TEXT NOT NULL,
-      actor TEXT NOT NULL,
-      source TEXT NOT NULL,
-      kind TEXT NOT NULL,
-      holder_id TEXT NOT NULL,
-      holder_name TEXT NOT NULL,
-      shares INTEGER,
-      field TEXT,
-      before_value TEXT,
-      after_value TEXT,
-      counterparty_id TEXT,
-      counterparty_name TEXT,
-      group_id TEXT,
-      note TEXT,
-      audit_hash TEXT NOT NULL
-    );
-  `);
-  globalForDb.__auroraRegisterDb = db;
-  return db;
+  return {};
 }
 
 function rowToHolder(row: HolderRow): Shareholder {
@@ -215,7 +134,7 @@ function rowToHolder(row: HolderRow): Shareholder {
     stakeText: row.stake_text,
     pct: row.pct,
     cumPct: row.cum_pct,
-    transfers: JSON.parse(row.transfers_json || "{}"),
+    transfers: parseTransfers(row.transfers_json),
   };
 }
 
@@ -240,156 +159,288 @@ function rowToEvent(row: EventRow): RegisterEvent {
   };
 }
 
-function insertHolder(db: DatabaseSync, holder: Shareholder, now: string) {
-  db.prepare(
-    `INSERT OR REPLACE INTO shareholders (
-      id, rank, kind, name, first_name, display_name, investor_id, org_nr, contact,
+async function insertHolder(db: Db, registerId: string, holder: Shareholder, now: string) {
+  await db.query(
+    `INSERT INTO shareholders (
+      register_id, id, rank, kind, name, first_name, display_name, investor_id, org_nr, contact,
       address, address2, postal_code, city, country, email, shares, opening_shares,
       stake_text, pct, cum_pct, transfers_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM shareholders WHERE id = ?), ?), ?)`
-  ).run(
-    holder.id,
-    holder.rank,
-    holder.kind,
-    holder.name,
-    holder.firstName,
-    holder.displayName,
-    holder.investorId,
-    holder.orgNr,
-    holder.contact,
-    holder.address,
-    holder.address2,
-    holder.postalCode,
-    holder.city,
-    holder.country,
-    holder.email,
-    holder.shares,
-    holder.openingShares,
-    holder.stakeText,
-    holder.pct,
-    holder.cumPct,
-    JSON.stringify(holder.transfers ?? {}),
-    holder.id,
-    now,
-    now
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23, $23
+    )
+    ON CONFLICT (register_id, id) DO UPDATE SET
+      rank = EXCLUDED.rank,
+      kind = EXCLUDED.kind,
+      name = EXCLUDED.name,
+      first_name = EXCLUDED.first_name,
+      display_name = EXCLUDED.display_name,
+      investor_id = EXCLUDED.investor_id,
+      org_nr = EXCLUDED.org_nr,
+      contact = EXCLUDED.contact,
+      address = EXCLUDED.address,
+      address2 = EXCLUDED.address2,
+      postal_code = EXCLUDED.postal_code,
+      city = EXCLUDED.city,
+      country = EXCLUDED.country,
+      email = EXCLUDED.email,
+      shares = EXCLUDED.shares,
+      opening_shares = EXCLUDED.opening_shares,
+      stake_text = EXCLUDED.stake_text,
+      pct = EXCLUDED.pct,
+      cum_pct = EXCLUDED.cum_pct,
+      transfers_json = EXCLUDED.transfers_json,
+      updated_at = EXCLUDED.updated_at`,
+    [
+      registerId,
+      holder.id,
+      holder.rank,
+      holder.kind,
+      holder.name,
+      holder.firstName,
+      holder.displayName,
+      holder.investorId,
+      holder.orgNr,
+      holder.contact,
+      holder.address,
+      holder.address2,
+      holder.postalCode,
+      holder.city,
+      holder.country,
+      holder.email,
+      holder.shares,
+      holder.openingShares,
+      holder.stakeText,
+      holder.pct,
+      holder.cumPct,
+      JSON.stringify(holder.transfers ?? {}),
+      now,
+    ]
   );
 }
 
-function insertEvent(db: DatabaseSync, event: RegisterEvent) {
-  db.prepare(
+async function insertEvent(db: Db, registerId: string, event: RegisterEvent) {
+  await db.query(
     `INSERT INTO register_events (
-      id, at, actor, source, kind, holder_id, holder_name, shares, field, before_value,
+      register_id, id, at, actor, source, kind, holder_id, holder_name, shares, field, before_value,
       after_value, counterparty_id, counterparty_name, group_id, note, audit_hash
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    event.id,
-    event.at,
-    event.actor,
-    event.source,
-    event.kind,
-    event.holderId,
-    event.holderName,
-    event.shares,
-    event.field,
-    event.beforeValue,
-    event.afterValue,
-    event.counterpartyId,
-    event.counterpartyName,
-    event.groupId,
-    event.note,
-    event.auditHash
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+    [
+      registerId,
+      event.id,
+      event.at,
+      event.actor,
+      event.source,
+      event.kind,
+      event.holderId,
+      event.holderName,
+      event.shares,
+      event.field,
+      event.beforeValue,
+      event.afterValue,
+      event.counterpartyId,
+      event.counterpartyName,
+      event.groupId,
+      event.note,
+      event.auditHash,
+    ]
   );
 }
 
-function persistRegister(db: DatabaseSync, register: AuroraEquityRegister, actor: string, now: string) {
-  for (const holder of register.shareholders) insertHolder(db, holder, now);
-  const existing = db.prepare("SELECT id FROM shareholders").all() as Array<{ id: string }>;
-  const keep = new Set(register.shareholders.map((h) => h.id));
-  for (const row of existing) {
-    if (!keep.has(row.id)) db.prepare("DELETE FROM shareholders WHERE id = ?").run(row.id);
+async function persistRegister(
+  db: Db,
+  registerId: string,
+  register: AuroraEquityRegister,
+  actor: string,
+  now: string
+) {
+  for (const holder of register.shareholders) {
+    await insertHolder(db, registerId, holder, now);
   }
-  db.prepare(
-    `INSERT OR REPLACE INTO register_meta (
-      id, name, org_nr, as_of, share_class, shares_outstanding, holders, companies, persons,
+  const keep = register.shareholders.map((h) => h.id);
+  if (keep.length === 0) {
+    await db.query("DELETE FROM shareholders WHERE register_id = $1", [registerId]);
+  } else {
+    await db.query("DELETE FROM shareholders WHERE register_id = $1 AND NOT (id = ANY($2::text[]))", [registerId, keep]);
+  }
+  await db.query(
+    `INSERT INTO register_meta (
+      register_id, name, org_nr, as_of, share_class, shares_outstanding, holders, companies, persons,
       company_shares_pct, largest_id, largest_name, largest_pct, top10_pct, countries,
       domestic_pct, registered, updated_at, updated_by
-    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    register.name,
-    register.orgNr,
-    register.asOf,
-    register.shareClass,
-    register.sharesOutstanding,
-    register.summary.holders,
-    register.summary.companies,
-    register.summary.persons,
-    register.summary.companySharesPct,
-    register.summary.largest.id,
-    register.summary.largest.name,
-    register.summary.largest.pct,
-    register.summary.top10Pct,
-    register.summary.countries,
-    register.summary.domesticPct,
-    register.summary.registered,
-    now,
-    actor
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+    ON CONFLICT (register_id) DO UPDATE SET
+      name = EXCLUDED.name,
+      org_nr = EXCLUDED.org_nr,
+      as_of = EXCLUDED.as_of,
+      share_class = EXCLUDED.share_class,
+      shares_outstanding = EXCLUDED.shares_outstanding,
+      holders = EXCLUDED.holders,
+      companies = EXCLUDED.companies,
+      persons = EXCLUDED.persons,
+      company_shares_pct = EXCLUDED.company_shares_pct,
+      largest_id = EXCLUDED.largest_id,
+      largest_name = EXCLUDED.largest_name,
+      largest_pct = EXCLUDED.largest_pct,
+      top10_pct = EXCLUDED.top10_pct,
+      countries = EXCLUDED.countries,
+      domestic_pct = EXCLUDED.domestic_pct,
+      registered = EXCLUDED.registered,
+      updated_at = EXCLUDED.updated_at,
+      updated_by = EXCLUDED.updated_by`,
+    [
+      registerId,
+      register.name,
+      register.orgNr,
+      register.asOf,
+      register.shareClass,
+      register.sharesOutstanding,
+      register.summary.holders,
+      register.summary.companies,
+      register.summary.persons,
+      register.summary.companySharesPct,
+      register.summary.largest.id,
+      register.summary.largest.name,
+      register.summary.largest.pct,
+      register.summary.top10Pct,
+      register.summary.countries,
+      register.summary.domesticPct,
+      register.summary.registered,
+      now,
+      actor,
+    ]
   );
 }
 
-function loadHolders(db: DatabaseSync): Shareholder[] {
-  const rows = db.prepare("SELECT * FROM shareholders ORDER BY rank ASC").all() as HolderRow[];
+async function loadHolders(db: Db, registerId: string): Promise<Shareholder[]> {
+  const rows = await query<HolderRow>(
+    db,
+    "SELECT * FROM shareholders WHERE register_id = $1 ORDER BY rank ASC",
+    [registerId]
+  );
   return rows.map(rowToHolder);
 }
 
-const memory = globalThis as {
-  __auroraRegisterCache?: { register: AuroraEquityRegister; events: RegisterEvent[] };
-};
+type Snapshot = { register: AuroraEquityRegister; events: RegisterEvent[] };
+const memory = globalThis as { __registerCache?: Map<string, Snapshot> };
 
-function snapshotFromDb() {
-  const db = getDb();
-  ensureSeeded(db);
-  const meta = db.prepare("SELECT * FROM register_meta WHERE id = 1").get() as
-    | { name: string; org_nr: string; as_of: string; share_class: string }
-    | undefined;
-  const register = composeRegister(loadHolders(db), {
-    name: meta?.name ?? auroraEquity.name,
-    orgNr: meta?.org_nr ?? auroraEquity.orgNr,
-    asOf: meta?.as_of ?? auroraEquity.asOf,
-    shareClass: meta?.share_class ?? auroraEquity.shareClass,
+function cache() {
+  return (memory.__registerCache ??= new Map());
+}
+
+export function invalidateRegisterCache(registerId: string) {
+  cache().delete(registerId);
+}
+
+async function snapshotFromDb(registerId: string): Promise<Snapshot> {
+  try {
+    await ensureSchema();
+  } catch (error) {
+    throw new Error(
+      `Postgres schema failed: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  const db = getPool();
+  await ensureSeeded(db, registerId);
+  const fallback = metaFor(registerId);
+  const meta = await queryOne<{ name: string; org_nr: string; as_of: string; share_class: string }>(
+    db,
+    "SELECT name, org_nr, as_of, share_class FROM register_meta WHERE register_id = $1",
+    [registerId]
+  );
+  const register = composeRegister(await loadHolders(db, registerId), {
+    name: meta?.name ?? fallback.name,
+    orgNr: meta?.org_nr ?? fallback.orgNr,
+    asOf: meta?.as_of ?? fallback.asOf,
+    shareClass: meta?.share_class ?? fallback.shareClass,
   });
-  const events = (db.prepare("SELECT * FROM register_events ORDER BY at ASC").all() as EventRow[]).map(rowToEvent);
-  memory.__auroraRegisterCache = { register, events };
-  return memory.__auroraRegisterCache;
+  const events = (
+    await query<EventRow>(db, "SELECT * FROM register_events WHERE register_id = $1 ORDER BY at ASC", [registerId])
+  ).map(rowToEvent);
+  const snapshot = { register, events };
+  cache().set(registerId, snapshot);
+  return snapshot;
 }
 
-export function loadEvents(): RegisterEvent[] {
-  return (memory.__auroraRegisterCache ?? snapshotFromDb()).events;
+export async function loadEvents(registerId: string = AURORA_REGISTER_ID): Promise<RegisterEvent[]> {
+  return (cache().get(registerId) ?? (await snapshotFromDb(registerId))).events;
 }
 
-export function loadRegister(): AuroraEquityRegister {
-  return (memory.__auroraRegisterCache ?? snapshotFromDb()).register;
+export async function loadRegister(registerId: string = AURORA_REGISTER_ID): Promise<AuroraEquityRegister> {
+  return (cache().get(registerId) ?? (await snapshotFromDb(registerId))).register;
 }
 
-function ensureSeeded(db: DatabaseSync) {
-  const count = (db.prepare("SELECT COUNT(*) AS n FROM shareholders").get() as { n: number } | undefined)?.n ?? 0;
-  if (count > 0) return;
+async function applyTestEmails(db: Db, registerId: string) {
+  const emails = testInboxList();
+  if (!emails.length) return;
+  const signature = emails.join(",");
+  const current = await queryOne<{ value: string }>(
+    db,
+    "SELECT value FROM app_flags WHERE register_id = $1 AND key = 'test_emails'",
+    [registerId]
+  );
+  if (current?.value === signature) return;
+
+  const rows = await query<{ id: string }>(
+    db,
+    "SELECT id FROM shareholders WHERE register_id = $1 ORDER BY rank ASC",
+    [registerId]
+  );
+  for (let i = 0; i < rows.length; i++) {
+    await db.query("UPDATE shareholders SET email = $1 WHERE register_id = $2 AND id = $3", [
+      emails[i % emails.length],
+      registerId,
+      rows[i].id,
+    ]);
+  }
+  await db.query(
+    `INSERT INTO app_flags (register_id, key, value) VALUES ($1, 'test_emails', $2)
+     ON CONFLICT (register_id, key) DO UPDATE SET value = EXCLUDED.value`,
+    [registerId, signature]
+  );
+  cache().delete(registerId);
+}
+
+async function ensureSeeded(db: Db, registerId: string) {
+  await seedIfEmpty(db, registerId);
+  await applyTestEmails(db, registerId);
+}
+
+async function seedIfEmpty(db: Db, registerId: string) {
+  const countRow = await queryOne<{ n: number }>(
+    db,
+    "SELECT COUNT(*)::int AS n FROM shareholders WHERE register_id = $1",
+    [registerId]
+  );
+  if ((countRow?.n ?? 0) > 0) return;
 
   const now = new Date().toISOString();
+  if (registerId !== AURORA_REGISTER_ID) {
+    await persistRegister(
+      db,
+      registerId,
+      composeRegister(generatePortfolioShareholders(registerId), metaFor(registerId)),
+      "system",
+      now
+    );
+    return;
+  }
+
   const seeded = composeRegister(auroraEquity.shareholders, auroraEquity);
-  persistRegister(db, seeded, "system", now);
+  await persistRegister(db, registerId, seeded, "system", now);
 
   const semantic =
     seeded.shareholders.find((h) => h.investorId === "894577002" || h.name.toUpperCase() === "SEMANTIC AS") ??
     seeded.shareholders[0];
 
-  TRANSFER_COLUMNS.forEach((col) => {
+  for (const col of TRANSFER_COLUMNS) {
     const buyers = seeded.shareholders.filter((h) => h.id !== semantic?.id && (h.transfers[col.key] ?? 0) > 0);
     for (const buyer of buyers) {
       const shares = buyer.transfers[col.key] ?? 0;
       if (!shares) continue;
       const groupId = `seed-${col.key}-${buyer.id}`;
-      insertEvent(
+      await insertEvent(
         db,
+        registerId,
         stampEvent({
           actor: "paal@synx.tools",
           source: "seed",
@@ -406,8 +457,9 @@ function ensureSeeded(db: DatabaseSync) {
           note: `Historical batch ${col.group} · ${col.title}`,
         })
       );
-      insertEvent(
+      await insertEvent(
         db,
+        registerId,
         stampEvent({
           actor: "paal@synx.tools",
           source: "seed",
@@ -425,7 +477,7 @@ function ensureSeeded(db: DatabaseSync) {
         })
       );
     }
-  });
+  }
 }
 
 function newHolderId(name: string) {
@@ -446,48 +498,96 @@ export type RegisterWriteResult =
   | { ok: true; register: AuroraEquityRegister; events: RegisterEvent[] }
   | { ok: false; error: string };
 
-export function applyRegisterWrite(actor: string, body: Record<string, unknown>): RegisterWriteResult {
-  const db = getDb();
-  ensureSeeded(db);
+async function assertConservation(db: Db, registerId: string, register: AuroraEquityRegister) {
+  const row = await queryOne<{ held: string; outstanding: string }>(
+    db,
+    `SELECT COALESCE(SUM(s.shares), 0)::text AS held, m.shares_outstanding::text AS outstanding
+     FROM register_meta m
+     LEFT JOIN shareholders s ON s.register_id = m.register_id
+     WHERE m.register_id = $1
+     GROUP BY m.shares_outstanding`,
+    [registerId]
+  );
+  const held = Number(row?.held ?? NaN);
+  const outstanding = Number(row?.outstanding ?? NaN);
+  if (!Number.isFinite(held) || held !== outstanding || held !== register.sharesOutstanding) {
+    throw new Error(
+      `Share conservation failed for ${registerId}: held ${held}, meta ${outstanding}, composed ${register.sharesOutstanding}.`
+    );
+  }
+}
+
+/** Apply a register mutation on an open transaction (caller owns BEGIN/COMMIT). */
+export async function applyRegisterWriteOn(
+  db: PoolClient,
+  registerId: string,
+  actor: string,
+  body: Record<string, unknown>
+): Promise<RegisterWriteResult> {
+  requireRegister(registerId);
+  await lockRegister(db, registerId);
+  const meta = metaFor(registerId);
   const source = (typeof body.source === "string" ? body.source : "grid") as RegisterEventSource;
   const action = typeof body.action === "string" ? body.action : "";
+  await ensureSeeded(db, registerId);
+  let result: RegisterWriteResult;
+  if (action === "cell-update") result = await writeCell(meta, db, registerId, actor, source, body);
+  else if (action === "add-shareholder") result = await writeAdd(meta, db, registerId, actor, source, body);
+  else if (action === "transfer-shares") result = await writeTransfer(meta, db, registerId, actor, source, body);
+  else if (action === "revert") result = await writeRevert(meta, db, registerId, actor, body);
+  else result = { ok: false, error: "Unsupported register action." };
+  if (result.ok) await assertConservation(db, registerId, result.register);
+  return result;
+}
+
+export async function applyRegisterWrite(
+  registerId: string,
+  actor: string,
+  body: Record<string, unknown>
+): Promise<RegisterWriteResult> {
+  try {
+    requireRegister(registerId);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Unknown register." };
+  }
+
+  await ensureSchema();
+  const client = await getPool().connect();
 
   try {
-    db.exec("BEGIN");
-    let result: RegisterWriteResult;
-    if (action === "cell-update") result = writeCell(db, actor, source, body);
-    else if (action === "add-shareholder") result = writeAdd(db, actor, source, body);
-    else if (action === "transfer-shares") result = writeTransfer(db, actor, source, body);
-    else if (action === "revert") result = writeRevert(db, actor, body);
-    else result = { ok: false, error: "Unsupported register action." };
-
+    await client.query("BEGIN");
+    const result = await applyRegisterWriteOn(client, registerId, actor, body);
     if (!result.ok) {
-      db.exec("ROLLBACK");
+      await client.query("ROLLBACK");
       return result;
     }
-    db.exec("COMMIT");
-    memory.__auroraRegisterCache = undefined;
-    return { ok: true, register: loadRegister(), events: loadEvents() };
+    await client.query("COMMIT");
+    cache().delete(registerId);
+    return { ok: true, register: await loadRegister(registerId), events: await loadEvents(registerId) };
   } catch (error) {
     try {
-      db.exec("ROLLBACK");
+      await client.query("ROLLBACK");
     } catch {
       /* ignore */
     }
     return { ok: false, error: error instanceof Error ? error.message : "Register write failed." };
+  } finally {
+    client.release();
   }
 }
 
-function writeCell(
-  db: DatabaseSync,
+async function writeCell(
+  meta: RegisterMeta,
+  db: PoolClient,
+  registerId: string,
   actor: string,
   source: RegisterEventSource,
   body: Record<string, unknown>
-): RegisterWriteResult {
+): Promise<RegisterWriteResult> {
   const id = asText(body.id);
   const columnKey = asText(body.columnKey);
   const rawValue = body.value;
-  const holders = loadHolders(db);
+  const holders = await loadHolders(db, registerId);
   const current = holders.find((h) => h.id === id);
   if (!current) return { ok: false, error: "Shareholder not found." };
 
@@ -615,14 +715,16 @@ function writeCell(
 
   const register = composeRegister(
     holders.map((h) => (h.id === next.id ? next : h)),
-    auroraEquity
+    meta
   );
-  persistRegister(db, register, actor, now);
-  for (const event of events) insertEvent(db, event);
+  await persistRegister(db, registerId, register, actor, now);
+  for (const event of events) await insertEvent(db, registerId, event);
   return { ok: true, register, events: [] };
 }
 
-function parseIncomingHolder(body: Record<string, unknown>): Omit<Shareholder, "rank" | "pct" | "cumPct" | "stakeText"> | { error: string } {
+function parseIncomingHolder(
+  body: Record<string, unknown>
+): Omit<Shareholder, "rank" | "pct" | "cumPct" | "stakeText"> | { error: string } {
   const raw = (body.holder && typeof body.holder === "object" ? body.holder : body) as Record<string, unknown>;
   const name = asText(raw.name).trim();
   const shares = Math.round(Number(String(raw.shares ?? "").replace(/[^0-9.-]/g, "")));
@@ -653,15 +755,17 @@ function parseIncomingHolder(body: Record<string, unknown>): Omit<Shareholder, "
   };
 }
 
-function writeAdd(
-  db: DatabaseSync,
+async function writeAdd(
+  meta: RegisterMeta,
+  db: PoolClient,
+  registerId: string,
   actor: string,
   source: RegisterEventSource,
   body: Record<string, unknown>
-): RegisterWriteResult {
+): Promise<RegisterWriteResult> {
   const parsed = parseIncomingHolder(body);
   if ("error" in parsed) return { ok: false, error: parsed.error };
-  const holders = loadHolders(db);
+  const holders = await loadHolders(db, registerId);
   if (holders.some((h) => h.id === parsed.id)) return { ok: false, error: "A shareholder with this id already exists." };
   const now = new Date().toISOString();
   const entry: Shareholder = {
@@ -671,11 +775,12 @@ function writeAdd(
     cumPct: 0,
     stakeText: "0.00%",
   };
-  const register = composeRegister([...holders, entry], auroraEquity);
-  persistRegister(db, register, actor, now);
+  const register = composeRegister([...holders, entry], meta);
+  await persistRegister(db, registerId, register, actor, now);
   const groupId = `add-${entry.id}`;
-  insertEvent(
+  await insertEvent(
     db,
+    registerId,
     stampEvent({
       actor,
       source,
@@ -692,8 +797,9 @@ function writeAdd(
       note: `Added ${entry.displayName} to the register`,
     })
   );
-  insertEvent(
+  await insertEvent(
     db,
+    registerId,
     stampEvent({
       actor,
       source,
@@ -713,30 +819,47 @@ function writeAdd(
   return { ok: true, register, events: [] };
 }
 
-function writeTransfer(
-  db: DatabaseSync,
+async function writeTransfer(
+  meta: RegisterMeta,
+  db: PoolClient,
+  registerId: string,
   actor: string,
   source: RegisterEventSource,
   body: Record<string, unknown>
-): RegisterWriteResult {
+): Promise<RegisterWriteResult> {
   const shares = Math.round(Number(body.shares));
   const fromId = asText(body.fromId);
   const toId = body.toId ? asText(body.toId) : "";
   const toName = asText(body.toName).trim();
+  const toEmail = asText(body.toEmail).trim();
+  const toEmailKey = toEmail.toLowerCase();
   if (!Number.isInteger(shares) || shares <= 0) return { ok: false, error: "Share transfer amount must be a positive integer." };
 
-  const holders = loadHolders(db);
+  await db.query("SELECT id FROM shareholders WHERE register_id = $1 AND id = ANY($2::text[]) FOR UPDATE", [
+    registerId,
+    [fromId, toId].filter(Boolean),
+  ]);
+  const holders = await loadHolders(db, registerId);
   const sender = holders.find((h) => h.id === fromId);
   if (!sender) return { ok: false, error: "Sender not found in the persisted register." };
   if (sender.shares < shares) return { ok: false, error: "Insufficient sender balance for this transfer." };
 
-  let recipient = toId ? holders.find((h) => h.id === toId) : holders.find((h) => h.displayName.toLowerCase() === toName.toLowerCase());
+  let recipient: Shareholder | undefined;
+  if (toEmailKey) {
+    recipient =
+      holders.find((h) => h.email.trim().toLowerCase() === toEmailKey && h.kind === "person") ??
+      holders.find((h) => h.email.trim().toLowerCase() === toEmailKey);
+  } else if (toId) {
+    recipient = holders.find((h) => h.id === toId);
+  } else if (toName) {
+    recipient = holders.find((h) => h.displayName.toLowerCase() === toName.toLowerCase());
+  }
   const created = !recipient;
   if (!recipient) {
     if (!toName) return { ok: false, error: "Recipient name is required for a new holder." };
     const kind = inferHolderKind(toName, "");
     recipient = {
-      id: newHolderId(toName),
+      id: newHolderId(toEmail || toName),
       rank: holders.length + 1,
       kind,
       name: toName,
@@ -750,7 +873,7 @@ function writeTransfer(
       postalCode: "",
       city: "OSLO",
       country: "Norway",
-      email: "",
+      email: toEmail,
       shares: 0,
       openingShares: 0,
       stakeText: "0.00%",
@@ -777,12 +900,13 @@ function writeTransfer(
   if (created) nextHolders.push({ ...recipient, shares: toAfter });
 
   const now = new Date().toISOString();
-  const register = composeRegister(nextHolders, auroraEquity);
-  persistRegister(db, register, actor, now);
+  const register = composeRegister(nextHolders, meta);
+  await persistRegister(db, registerId, register, actor, now);
   const groupId = `tx-${sender.id}-${recipient.id}-${Date.now()}`;
   if (created) {
-    insertEvent(
+    await insertEvent(
       db,
+      registerId,
       stampEvent({
         actor,
         source,
@@ -800,8 +924,9 @@ function writeTransfer(
       })
     );
   }
-  insertEvent(
+  await insertEvent(
     db,
+    registerId,
     stampEvent({
       actor,
       source,
@@ -818,8 +943,9 @@ function writeTransfer(
       note: `Debit ${shares} shares to ${recipient.displayName}`,
     })
   );
-  insertEvent(
+  await insertEvent(
     db,
+    registerId,
     stampEvent({
       actor,
       source,
@@ -839,10 +965,16 @@ function writeTransfer(
   return { ok: true, register, events: [] };
 }
 
-function writeRevert(db: DatabaseSync, actor: string, body: Record<string, unknown>): RegisterWriteResult {
+async function writeRevert(
+  meta: RegisterMeta,
+  db: PoolClient,
+  registerId: string,
+  actor: string,
+  body: Record<string, unknown>
+): Promise<RegisterWriteResult> {
   const target = (body.target && typeof body.target === "object" ? body.target : body) as Record<string, unknown>;
   const kind = asText(target.kind);
-  const holders = loadHolders(db);
+  const holders = await loadHolders(db, registerId);
   const now = new Date().toISOString();
 
   if (kind === "transfer") {
@@ -850,7 +982,9 @@ function writeRevert(db: DatabaseSync, actor: string, body: Record<string, unkno
     const fromId = asText(target.fromId);
     const toId = target.toId ? asText(target.toId) : "";
     const sender = holders.find((h) => h.id === fromId);
-    const recipient = toId ? holders.find((h) => h.id === toId) : holders.find((h) => h.displayName === asText(target.toName));
+    const recipient = toId
+      ? holders.find((h) => h.id === toId)
+      : holders.find((h) => h.displayName === asText(target.toName));
     if (!sender || !recipient) return { ok: false, error: "Cannot revert — counterparties no longer exist." };
     if (recipient.shares < shares) return { ok: false, error: "Cannot revert — recipient no longer holds those shares." };
     const next = holders
@@ -860,10 +994,11 @@ function writeRevert(db: DatabaseSync, actor: string, body: Record<string, unkno
         return h;
       })
       .filter((h) => !(asText(target.toId) === "" && h.id === recipient.id && h.shares === 0 && h.openingShares === 0));
-    const register = composeRegister(next, auroraEquity);
-    persistRegister(db, register, actor, now);
-    insertEvent(
+    const register = composeRegister(next, meta);
+    await persistRegister(db, registerId, register, actor, now);
+    await insertEvent(
       db,
+      registerId,
       stampEvent({
         actor,
         source: "revert",
@@ -887,11 +1022,12 @@ function writeRevert(db: DatabaseSync, actor: string, body: Record<string, unkno
     const id = asText(target.createdId || target.id);
     const register = composeRegister(
       holders.filter((h) => h.id !== id),
-      auroraEquity
+      meta
     );
-    persistRegister(db, register, actor, now);
-    insertEvent(
+    await persistRegister(db, registerId, register, actor, now);
+    await insertEvent(
       db,
+      registerId,
       stampEvent({
         actor,
         source: "revert",
@@ -912,7 +1048,7 @@ function writeRevert(db: DatabaseSync, actor: string, body: Record<string, unkno
   }
 
   if (kind === "update_field") {
-    return writeCell(db, actor, "revert", {
+    return writeCell(meta, db, registerId, actor, "revert", {
       id: target.holderId,
       columnKey: target.field,
       value: target.beforeValue,

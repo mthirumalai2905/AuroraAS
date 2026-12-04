@@ -1,0 +1,144 @@
+// Who gets an e-mail for each forum event. Pure: builds messages, sends nothing.
+import { WRITE_ALLOWED_EMAILS } from "@/lib/auth";
+import type { AuroraEquityRegister } from "@/lib/data/aurora-equity";
+import { testInboxList } from "@/lib/data/test-inboxes";
+
+export type ForumEmail = {
+  to: string[];
+  subject: string;
+  headline: string;
+  lines: string[];
+  cta: string;
+};
+
+/** Lower-cased, de-duplicated addresses. When test inboxes are set, real holders are never included. */
+export function recipients(list: Array<string | null | undefined>, exclude: Array<string | null | undefined> = []) {
+  const skip = new Set(exclude.filter(Boolean).map((e) => e!.trim().toLowerCase()));
+  const allow = testInboxList();
+  const out = new Set<string>();
+  for (const raw of list) {
+    const email = raw?.trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
+    if (email.endsWith("@example.com") || skip.has(email)) continue;
+    if (allow.length && !allow.includes(email)) continue;
+    out.add(email);
+  }
+  return [...out];
+}
+
+export function holderEmail(register: AuroraEquityRegister, holderId: string | null | undefined) {
+  if (!holderId) return null;
+  return register.shareholders.find((h) => h.id === holderId)?.email ?? null;
+}
+
+const n = (shares: number) => shares.toLocaleString("en-US");
+
+export function offerPostedEmail(input: {
+  registerName: string;
+  register: AuroraEquityRegister;
+  actorEmail: string;
+  actorName: string;
+  sellerHolderEmail: string | null;
+  sellerHolderName: string;
+  shares: number;
+  note: string;
+}): ForumEmail {
+  return {
+    to: recipients(
+      input.register.shareholders.map((h) => h.email),
+      [input.actorEmail, input.sellerHolderEmail]
+    ),
+    subject: `${input.registerName}: ${input.sellerHolderName} is offering ${n(input.shares)} shares`,
+    headline: `New share offer on ${input.registerName}`,
+    lines: [
+      `${input.sellerHolderName} has offered ${n(input.shares)} shares on the shareholder forum (posted by ${input.actorName}).`,
+      ...(input.note ? [`“${input.note}”`] : []),
+      "Open the forum if you would like to buy. The transfer is written to the register only after both sides vote yes.",
+    ],
+    cta: "Open the forum",
+  };
+}
+
+export function interestEmail(input: {
+  registerName: string;
+  actorEmail: string;
+  actorName: string;
+  buyerHolderName: string;
+  sellerEmail: string;
+  sellerHolderEmail: string | null;
+  shares: number;
+}): ForumEmail {
+  return {
+    to: recipients([input.sellerEmail, input.sellerHolderEmail], [input.actorEmail]),
+    subject: `${input.registerName}: a buyer is interested in your ${n(input.shares)} shares`,
+    headline: "A buyer wants your shares",
+    lines: [
+      `${input.actorName} wants to buy your ${n(input.shares)} shares as ${input.buyerHolderName}.`,
+      "Both of you now vote yes or no in the forum. Nothing moves until both say yes.",
+    ],
+    cta: "Vote in the forum",
+  };
+}
+
+export function voteNeededEmail(input: {
+  registerName: string;
+  actorEmail: string;
+  actorName: string;
+  otherPartyEmail: string | null;
+  otherHolderEmail: string | null;
+  shares: number;
+  sellerHolderName: string;
+  buyerHolderName: string;
+}): ForumEmail {
+  return {
+    to: recipients([input.otherPartyEmail, input.otherHolderEmail], [input.actorEmail]),
+    subject: `${input.registerName}: your vote is needed (${n(input.shares)} shares)`,
+    headline: "Your vote is needed",
+    lines: [
+      `${input.actorName} voted yes on the transfer of ${n(input.shares)} shares from ${input.sellerHolderName} to ${input.buyerHolderName}.`,
+      "Vote yes to settle the trade, or no to decline it.",
+    ],
+    cta: "Vote in the forum",
+  };
+}
+
+export function settledEmail(input: {
+  registerName: string;
+  emails: Array<string | null | undefined>;
+  shares: number;
+  sellerHolderName: string;
+  buyerHolderName: string;
+}): ForumEmail {
+  return {
+    to: recipients([...input.emails, ...WRITE_ALLOWED_EMAILS]),
+    subject: `${input.registerName}: trade settled · ${n(input.shares)} shares`,
+    headline: "Trade settled",
+    lines: [
+      `${n(input.shares)} shares moved from ${input.sellerHolderName} to ${input.buyerHolderName}.`,
+      "Both sides voted yes. The debit and credit are written to the shareholder register and stakes are recalculated.",
+    ],
+    cta: "View the register",
+  };
+}
+
+export function closedEmail(input: {
+  registerName: string;
+  actorEmail: string;
+  actorName: string;
+  otherPartyEmail: string | null;
+  otherHolderEmail: string | null;
+  shares: number;
+  outcome: "declined" | "cancelled";
+}): ForumEmail {
+  return {
+    to: recipients([input.otherPartyEmail, input.otherHolderEmail], [input.actorEmail]),
+    subject: `${input.registerName}: offer ${input.outcome} (${n(input.shares)} shares)`,
+    headline: `Offer ${input.outcome}`,
+    lines: [
+      input.outcome === "declined"
+        ? `${input.actorName} voted no on the ${n(input.shares)}-share offer. No change was made to the register.`
+        : `${input.actorName} cancelled the ${n(input.shares)}-share offer. No change was made to the register.`,
+    ],
+    cta: "Open the forum",
+  };
+}

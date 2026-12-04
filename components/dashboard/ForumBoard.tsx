@@ -12,10 +12,14 @@ import { cn } from "@/lib/utils";
 
 type Props = {
   user: Stakeholder;
+  registerId: string;
   register: AuroraEquityRegister;
+  /** Live snapshot, polled by the dashboard (see useForumFeed). */
+  forum: ForumSnapshot;
+  onForum: (forum: ForumSnapshot) => void;
   onSettled: (register: AuroraEquityRegister, events: RegisterEvent[]) => void;
   onNotice: (msg: string) => void;
-  onCount?: (n: number) => void;
+  onClose?: () => void;
 };
 
 function timeLabel(iso: string) {
@@ -29,8 +33,7 @@ function voteLabel(vote: ForumOffer["sellerVote"]) {
   return "Pending";
 }
 
-export function ForumBoard({ user, register, onSettled, onNotice, onCount }: Props) {
-  const [forum, setForum] = useState<ForumSnapshot>({ messages: [], offers: [] });
+export function ForumBoard({ user, registerId, register, forum, onForum, onSettled, onNotice, onClose }: Props) {
   const [text, setText] = useState("");
   const [asOffer, setAsOffer] = useState(false);
   const [holderId, setHolderId] = useState("");
@@ -40,41 +43,13 @@ export function ForumBoard({ user, register, onSettled, onNotice, onCount }: Pro
   const [claimHolderId, setClaimHolderId] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
 
-  const mine = useMemo(
-    () =>
-      holdersForActor(
-        { email: user.email, name: user.name, canWrite: user.canWrite, entity: user.entity },
-        register
-      ),
-    [register, user]
-  );
+  const actor = { email: user.email, name: user.name, canWrite: user.canWrite, entity: user.entity };
+  const mineSell = useMemo(() => holdersForActor(actor, register, "sell"), [register, user]);
+  const mineBuy = useMemo(() => holdersForActor(actor, register, "buy"), [register, user]);
 
   useEffect(() => {
-    if (!holderId && mine[0]) setHolderId(mine[0].id);
-  }, [holderId, mine]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const pull = () => {
-      fetch("/api/forum")
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (!cancelled && data?.forum) {
-            setForum(data.forum);
-            onCount?.(data.forum.offers?.length ?? 0);
-          }
-        })
-        .catch(() => {
-          /* keep last snapshot */
-        });
-    };
-    pull();
-    const t = window.setInterval(pull, 4000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(t);
-    };
-  }, []);
+    if (!holderId && mineSell[0]) setHolderId(mineSell[0].id);
+  }, [holderId, mineSell]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -85,25 +60,40 @@ export function ForumBoard({ user, register, onSettled, onNotice, onCount }: Pro
   async function send(body: Record<string, unknown>) {
     if (busy) return;
     setBusy(true);
+    let lastError = "Could not reach the forum.";
     try {
-      const res = await fetch("/api/forum", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.forum) {
-        onNotice(data.error ?? "Forum request failed.");
-        return;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch("/api/forum", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...body, register: registerId }),
+            signal: AbortSignal.timeout(30_000),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.forum) {
+            onNotice(typeof data.error === "string" ? data.error : "Forum request failed.");
+            return;
+          }
+          onForum(data.forum);
+          const emailed = Number(data.notified) || 0;
+          const emailNote = emailed ? ` Emailed ${emailed} ${emailed === 1 ? "person" : "people"}.` : "";
+          if (data.register && data.events) {
+            onSettled(data.register, data.events);
+            onNotice(`Both sides said yes. Credit and debit written to the register.${emailNote}`);
+          } else if (emailed) {
+            onNotice(emailNote.trim());
+          }
+          return;
+        } catch (error) {
+          lastError =
+            error instanceof DOMException && error.name === "TimeoutError"
+              ? "Forum request timed out. Try again."
+              : "Could not reach the forum.";
+          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 400));
+        }
       }
-      setForum(data.forum);
-      onCount?.(data.forum.offers?.length ?? 0);
-      if (data.register && data.events) {
-        onSettled(data.register, data.events);
-        onNotice("Both sides said yes. Credit and debit written to the register.");
-      }
-    } catch {
-      onNotice("Could not reach the forum.");
+      onNotice(lastError);
     } finally {
       setBusy(false);
     }
@@ -138,11 +128,23 @@ export function ForumBoard({ user, register, onSettled, onNotice, onCount }: Pro
             Shareholder forum
           </div>
           <p className="mt-0.5 text-[12px] text-neutral-500">
-            Isolated board. A transfer writes only after both sides vote yes.
+            Isolated board. You can only offer holdings registered to your email. A dual-yes transfer credits the buyer on this register.
           </p>
         </div>
-        <div className="text-[12px] text-neutral-500">
-          {openOffers} open · {forum.offers.filter((o) => o.status === "settled").length} settled
+        <div className="flex items-center gap-3">
+          <div className="text-[12px] text-neutral-500">
+            {openOffers} open · {forum.offers.filter((o) => o.status === "settled").length} settled
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close forum"
+              className="grid h-8 w-8 place-items-center rounded-full bg-black/[0.05] text-neutral-500 hover:bg-black/[0.1]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -157,14 +159,18 @@ export function ForumBoard({ user, register, onSettled, onNotice, onCount }: Pro
             key={m.id}
             message={m}
             userEmail={user.email}
-            mine={mine}
+            mineBuy={mineBuy}
             busy={busy}
             claimId={claimId}
             claimHolderId={claimHolderId}
             onClaimId={setClaimId}
             onClaimHolder={setClaimHolderId}
             onInterest={(offerId) => {
-              void send({ action: "interest", offerId, holderId: claimHolderId || mine[0]?.id });
+              void send({
+                action: "interest",
+                offerId,
+                holderId: claimHolderId || mineBuy[0]?.id || "",
+              });
               setClaimId(null);
             }}
             onVote={(offerId, vote) => void send({ action: "vote", offerId, vote })}
@@ -181,8 +187,8 @@ export function ForumBoard({ user, register, onSettled, onNotice, onCount }: Pro
               onChange={(e) => setHolderId(e.target.value)}
               className="h-9 rounded-lg border border-black/[0.1] bg-white px-2 text-[13px]"
             >
-              {mine.length === 0 && <option value="">No holder linked to your account</option>}
-              {mine.map((h) => (
+              {mineSell.length === 0 && <option value="">No holder linked to your email</option>}
+              {mineSell.map((h) => (
                 <option key={h.id} value={h.id}>
                   {h.displayName} · {fmt.int(h.shares)} sh
                 </option>
@@ -206,7 +212,24 @@ export function ForumBoard({ user, register, onSettled, onNotice, onCount }: Pro
           />
           <button
             type="button"
-            onClick={() => setAsOffer((v) => !v)}
+            onClick={() => {
+              if (!asOffer) {
+                setAsOffer(true);
+                return;
+              }
+              if (!holderId || !shares) {
+                onNotice("Enter how many shares to sell, then click Offer.");
+                return;
+              }
+              void send({
+                action: "post-offer",
+                text,
+                holderId,
+                shares: Number(String(shares).replace(/[^0-9]/g, "")),
+              });
+              setText("");
+              setShares("");
+            }}
             className={cn(
               "h-11 rounded-lg border px-3 text-[12.5px] font-medium",
               asOffer
@@ -232,7 +255,7 @@ export function ForumBoard({ user, register, onSettled, onNotice, onCount }: Pro
 function ForumPost({
   message,
   userEmail,
-  mine,
+  mineBuy,
   busy,
   claimId,
   claimHolderId,
@@ -244,7 +267,7 @@ function ForumPost({
 }: {
   message: ForumMessage;
   userEmail: string;
-  mine: Shareholder[];
+  mineBuy: Shareholder[];
   busy: boolean;
   claimId: string | null;
   claimHolderId: string;
@@ -278,7 +301,7 @@ function ForumPost({
           <OfferCard
             offer={offer}
             userEmail={userEmail}
-            mine={mine}
+            mineBuy={mineBuy}
             busy={busy}
             claiming={claimId === offer.id}
             claimHolderId={claimHolderId}
@@ -297,7 +320,7 @@ function ForumPost({
 function OfferCard({
   offer,
   userEmail,
-  mine,
+  mineBuy,
   busy,
   claiming,
   claimHolderId,
@@ -309,7 +332,7 @@ function OfferCard({
 }: {
   offer: ForumOffer;
   userEmail: string;
-  mine: Shareholder[];
+  mineBuy: Shareholder[];
   busy: boolean;
   claiming: boolean;
   claimHolderId: string;
@@ -355,25 +378,16 @@ function OfferCard({
         </div>
       </div>
 
-      {!closed && offer.status === "open" && !isSeller && mine.length > 0 && (
+      {!closed && offer.status === "open" && !isSeller && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          {!claiming ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onClaim}
-              className="h-8 rounded-lg bg-neutral-900 px-3 text-[12px] font-medium text-white"
-            >
-              I am interested
-            </button>
-          ) : (
+          {mineBuy.length > 1 && claiming ? (
             <>
               <select
-                value={claimHolderId || mine[0]?.id || ""}
+                value={claimHolderId || mineBuy[0]?.id || ""}
                 onChange={(e) => onClaimHolder(e.target.value)}
                 className="h-8 rounded-lg border border-black/[0.1] bg-white px-2 text-[12px]"
               >
-                {mine.map((h) => (
+                {mineBuy.map((h) => (
                   <option key={h.id} value={h.id}>
                     Receive as {h.displayName}
                   </option>
@@ -388,6 +402,18 @@ function OfferCard({
                 Confirm interest
               </button>
             </>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={mineBuy.length > 1 ? onClaim : onInterest}
+              className="h-8 rounded-lg bg-neutral-900 px-3 text-[12px] font-medium text-white"
+            >
+              I am interested
+            </button>
+          )}
+          {mineBuy.length === 0 && (
+            <span className="text-[11px] text-neutral-400">You will be added to this register under your email.</span>
           )}
         </div>
       )}

@@ -15,10 +15,7 @@ Open http://localhost:3000.
 
 ## Stakeholder portal
 
-Demo accounts for `/login` (password for both: `aurora2026`):
-
-- ingrid@solberg.no (Solberg Family Office)
-- marcus.chen@pacificcrest.com (Pacific Crest Pension Fund)
+Sign in with Clerk at `/sign-in` (new users at `/sign-up`). Write access is limited to the emails in `WRITE_ALLOWED_EMAILS` in `lib/auth.ts`.
 
 ## Scripts
 

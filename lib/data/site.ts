@@ -1,11 +1,11 @@
 export const navLinks = [
   { href: "/about", label: "About" },
-  { href: "/services", label: "Capabilities" },
+  // { href: "/services", label: "Capabilities" },
   { href: "/portfolio", label: "Portfolio" },
   { href: "/investors", label: "Investors" },
-  { href: "/sustainability", label: "Sustainability" },
-  { href: "/insights", label: "Insights" },
-  { href: "/careers", label: "Careers" },
+  // { href: "/sustainability", label: "Sustainability" },
+  // { href: "/insights", label: "Insights" },
+  // { href: "/careers", label: "Careers" },
 ];
 
 export const headlineStats = [

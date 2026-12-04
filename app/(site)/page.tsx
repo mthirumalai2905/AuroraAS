@@ -1,7 +1,7 @@
-import { Capabilities } from "@/components/home/Capabilities";
+// import { Capabilities } from "@/components/home/Capabilities";
 import { ClosingCTA } from "@/components/home/ClosingCTA";
 import { HomeHero } from "@/components/home/HomeHero";
-import { InsightsRow } from "@/components/home/InsightsRow";
+// import { InsightsRow } from "@/components/home/InsightsRow";
 import { Intro } from "@/components/home/Intro";
 import { Numbers } from "@/components/home/Numbers";
 import { Performance } from "@/components/home/Performance";
@@ -13,12 +13,12 @@ export default function HomePage() {
     <>
       <HomeHero />
       <Intro />
-      <Capabilities />
+      {/* <Capabilities /> */}
       <Numbers />
       <PortalSection />
       <PortfolioList />
       <Performance />
-      <InsightsRow />
+      {/* <InsightsRow /> */}
       <ClosingCTA />
     </>
   );

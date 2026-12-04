@@ -1,5 +1,3 @@
-export const SESSION_COOKIE = "aurora_session";
-
 export const WRITE_ALLOWED_EMAILS = ["paal@synx.tools", "thiru@synx.tools"] as const;
 
 export type Stakeholder = {
@@ -11,7 +9,7 @@ export type Stakeholder = {
   canWrite: boolean;
 };
 
-type StakeholderRecord = Omit<Stakeholder, "canWrite"> & { password: string };
+type StakeholderRecord = Omit<Stakeholder, "canWrite">;
 
 export function canWriteDashboard(email: string | null | undefined): boolean {
   if (!email) return false;
@@ -19,7 +17,7 @@ export function canWriteDashboard(email: string | null | undefined): boolean {
   return (WRITE_ALLOWED_EMAILS as readonly string[]).includes(normalized);
 }
 
-// Demo accounts + authorized write accounts
+// Known stakeholder profiles, matched to Clerk users by email or Clerk externalId.
 const stakeholders: StakeholderRecord[] = [
   {
     id: "solberg",
@@ -27,7 +25,6 @@ const stakeholders: StakeholderRecord[] = [
     entity: "Solberg Family Office",
     email: "ingrid@solberg.no",
     role: "Principal",
-    password: "aurora2026",
   },
   {
     id: "pacific-crest",
@@ -35,24 +32,11 @@ const stakeholders: StakeholderRecord[] = [
     entity: "Pacific Crest Pension Fund",
     email: "marcus.chen@pacificcrest.com",
     role: "Head of Private Markets",
-    password: "aurora2026",
   },
 ];
 
-function strip({ password: _password, ...rest }: StakeholderRecord): Stakeholder {
-  return { ...rest, canWrite: canWriteDashboard(rest.email) };
-}
-
-export function verifyCredentials(email: string, password: string): Stakeholder | null {
-  const user = stakeholders.find((s) => s.email.toLowerCase() === email.trim().toLowerCase());
-  if (!user || user.password !== password) return null;
-  return strip(user);
-}
-
-export function getStakeholder(id: string | undefined): Stakeholder | null {
-  if (!id) return null;
-  const user = stakeholders.find((s) => s.id === id);
-  return user ? strip(user) : null;
+function withAccess(record: StakeholderRecord): Stakeholder {
+  return { ...record, canWrite: canWriteDashboard(record.email) };
 }
 
 export function resolveClerkStakeholder(input: {
@@ -62,10 +46,10 @@ export function resolveClerkStakeholder(input: {
 }): Stakeholder {
   const email = input.email.trim().toLowerCase();
   const byEmail = stakeholders.find((s) => s.email.toLowerCase() === email);
-  if (byEmail) return strip(byEmail);
+  if (byEmail) return withAccess(byEmail);
 
   const byExternal = input.externalId ? stakeholders.find((s) => s.id === input.externalId) : null;
-  if (byExternal) return { ...strip(byExternal), email: input.email, canWrite: canWriteDashboard(email) };
+  if (byExternal) return { ...withAccess(byExternal), email: input.email, canWrite: canWriteDashboard(email) };
 
   const canWrite = canWriteDashboard(email);
   if (email === "paal@synx.tools") {
@@ -98,10 +82,3 @@ export function resolveClerkStakeholder(input: {
     canWrite,
   };
 }
-
-export const demoAccounts = stakeholders.map((s) => ({
-  email: s.email,
-  password: s.password,
-  name: s.name,
-  entity: s.entity,
-}));

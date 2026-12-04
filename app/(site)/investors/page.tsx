@@ -38,7 +38,7 @@ export default function InvestorsPage() {
       >
         <div className="mt-8 flex flex-wrap gap-3">
           <Button href="#reports">Latest reports</Button>
-          <Button href="/login" variant="outline">Stakeholder portal</Button>
+          <Button href="/sign-in" variant="outline">Stakeholder portal</Button>
         </div>
       </PageHeader>
 

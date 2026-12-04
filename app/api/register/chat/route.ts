@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { currentUser } from "@clerk/nextjs/server";
-import { SESSION_COOKIE, canWriteDashboard, getStakeholder } from "@/lib/auth";
+import { canWriteDashboard } from "@/lib/auth";
 import type { Shareholder } from "@/lib/data/aurora-equity";
+import { getRegisterInfo, resolveRegisterId } from "@/lib/data/registers";
 
 const DEEPSEEK_URL = "https://api.deepseek.com/chat/completions";
 
 type RequestBody = {
+  register?: string;
   prompt?: string;
   history?: { role: "user" | "assistant"; content: string }[];
   shareholders?: Pick<
@@ -15,7 +16,7 @@ type RequestBody = {
   >[];
 };
 
-const SYSTEM_PROMPT = `You are the Registrar Copilot for Aurora Equity AS (Org. nr 938 395 063, 30,000,000 shares outstanding).
+const systemPrompt = (name: string, orgNr: string, outstanding: number) => `You are the Registrar Copilot for ${name} (Org. nr ${orgNr}, ${outstanding.toLocaleString("en-US")} shares outstanding).
 Your job is to interpret natural-language instructions from the user with extreme care and precision, because any share transfer or entry affects a legal shareholder register.
 
 Respond ONLY with a valid JSON object matching this exact schema (no markdown code fences, no extra text):
@@ -62,16 +63,10 @@ Voice:
 
 export async function POST(request: Request) {
   const clerkUser = await currentUser();
-  let email: string | null =
+  const email: string | null =
     clerkUser?.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)?.emailAddress ??
     clerkUser?.emailAddresses[0]?.emailAddress ??
     null;
-
-  if (!email) {
-    const cookieStore = await cookies();
-    const demo = getStakeholder(cookieStore.get(SESSION_COOKIE)?.value);
-    email = demo?.email ?? null;
-  }
 
   if (!email) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
@@ -83,6 +78,11 @@ export async function POST(request: Request) {
 
   if (!prompt) {
     return NextResponse.json({ error: "Missing prompt." }, { status: 400 });
+  }
+
+  const registerInfo = getRegisterInfo(resolveRegisterId(body?.register));
+  if (!registerInfo) {
+    return NextResponse.json({ error: "Unknown register." }, { status: 404 });
   }
 
   const apiKey = process.env.DEEPSEEK_API_KEY;
@@ -115,7 +115,14 @@ export async function POST(request: Request) {
         temperature: 0.1,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
+          {
+            role: "system",
+            content: systemPrompt(
+              registerInfo.name,
+              registerInfo.orgNr,
+              (body?.shareholders ?? []).reduce((sum, h) => sum + (h.shares ?? 0), 0) || registerInfo.sharesOutstanding
+            ),
+          },
           {
             role: "system",
             content: `Current signed-in user: ${email} (canWrite=${canWrite}).\nLive shareholder register (${holdersSnapshot.length} holders):\n${JSON.stringify(holdersSnapshot)}`,

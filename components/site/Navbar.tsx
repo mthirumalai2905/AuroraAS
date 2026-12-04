@@ -42,7 +42,7 @@ export function Navbar() {
       >
         <nav
           className={cn(
-            "mx-auto flex h-14 items-center justify-between rounded-[18px] border px-4 transition-all duration-500 ease-apple md:h-16 md:px-7",
+            "relative mx-auto flex h-14 items-center justify-between rounded-[18px] border px-4 transition-all duration-500 ease-apple md:h-16 md:px-7",
             onImage ? "border-transparent text-white" : "text-ink",
             !onImage && (scrolled || open) ? "border-line/80 bg-paper/80 shadow-[0_8px_30px_-12px_rgba(22,20,31,0.18)] backdrop-blur-xl" : "border-transparent",
             scrolled && "max-w-6xl"
@@ -52,7 +52,7 @@ export function Navbar() {
             <Logo />
           </Link>
 
-          <ul className="hidden items-center gap-7 lg:flex">
+          <ul className="absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-10 lg:flex">
             {navLinks.map((l) => {
               const active = pathname.startsWith(l.href);
               return (
@@ -72,7 +72,7 @@ export function Navbar() {
           <div className="flex items-center gap-4">
             <Suspense>
               <Show when="signed-out">
-                <Link href="/login" className="eyebrow hidden opacity-70 transition-opacity hover:opacity-100 sm:block">
+                <Link href="/sign-in" className="eyebrow hidden opacity-70 transition-opacity hover:opacity-100 sm:block">
                   Log in
                 </Link>
               </Show>
@@ -119,7 +119,7 @@ export function Navbar() {
               animate="show"
               variants={{ hidden: {}, show: { transition: { staggerChildren: 0.05, delayChildren: 0.1 } } }}
             >
-              {[...navLinks, { href: "/contact", label: "Contact" }, { href: "/login", label: "Stakeholder login" }].map((l) => (
+              {[...navLinks, { href: "/contact", label: "Contact" }, { href: "/sign-in", label: "Stakeholder login" }].map((l) => (
                 <motion.li
                   key={l.href}
                   variants={{ hidden: { opacity: 0, y: 16 }, show: { opacity: 1, y: 0, transition: { duration: 0.6, ease: [0.22, 1, 0.36, 1] } } }}

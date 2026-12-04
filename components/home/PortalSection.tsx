@@ -35,7 +35,7 @@ export function PortalSection() {
             description="Every stakeholder gets a private, real-time view of their positions across the Aurora portfolio, and how they stack up against other major holders."
             action={
               <div className="flex flex-wrap justify-center gap-3">
-                <Button href="/login" variant="light">Open the portal</Button>
+                <Button href="/sign-in" variant="light">Open the portal</Button>
                 <Button href="/investors" variant="glass">Investor relations</Button>
               </div>
             }

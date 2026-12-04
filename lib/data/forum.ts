@@ -46,25 +46,40 @@ export type ForumActor = {
   entity: string;
 };
 
-export function holdersForActor(actor: ForumActor, register: AuroraEquityRegister): Shareholder[] {
-  if (actor.canWrite) return register.shareholders;
-  const email = actor.email.trim().toLowerCase();
-  const entity = actor.entity.trim().toLowerCase();
-  return register.shareholders.filter((h) => {
-    const holderEmail = h.email.trim().toLowerCase();
-    const name = h.name.trim().toLowerCase();
-    const display = h.displayName.trim().toLowerCase();
-    return holderEmail === email || name === entity || display === entity;
-  });
+export type ForumHolderRole = "sell" | "buy";
+
+export function normalizeEmail(email: string | null | undefined) {
+  return (email ?? "").trim().toLowerCase();
 }
 
-export function actorCanUseHolder(actor: ForumActor, holder: Shareholder) {
-  if (actor.canWrite) return true;
-  const email = actor.email.trim().toLowerCase();
-  const entity = actor.entity.trim().toLowerCase();
-  return (
-    holder.email.trim().toLowerCase() === email ||
-    holder.name.trim().toLowerCase() === entity ||
-    holder.displayName.trim().toLowerCase() === entity
-  );
+export function holdersWithEmail(register: AuroraEquityRegister, email: string | null | undefined): Shareholder[] {
+  const key = normalizeEmail(email);
+  if (!key) return [];
+  return register.shareholders.filter((h) => normalizeEmail(h.email) === key);
+}
+
+/** Prefer an existing person row for this email; otherwise the first holding. */
+export function holderForEmail(register: AuroraEquityRegister, email: string | null | undefined): Shareholder | null {
+  const matches = holdersWithEmail(register, email);
+  return matches.find((h) => h.kind === "person") ?? matches[0] ?? null;
+}
+
+/**
+ * Anyone — including registrar admins — may only sell or receive through
+ * holdings whose email matches theirs. Name is never an identity.
+ */
+export function holdersForActor(
+  actor: ForumActor,
+  register: AuroraEquityRegister,
+  _role: ForumHolderRole = "sell"
+): Shareholder[] {
+  return holdersWithEmail(register, actor.email);
+}
+
+export function actorCanUseHolder(
+  actor: ForumActor,
+  holder: Shareholder,
+  _role: ForumHolderRole = "sell"
+) {
+  return normalizeEmail(holder.email) === normalizeEmail(actor.email);
 }

@@ -11,57 +11,48 @@ export function RegisterKpis({ register }: { register: AuroraEquityRegister }) {
       icon: Layers,
       label: "Share capital",
       value: fmt.int(register.sharesOutstanding),
-      foot: (
-        <span className="text-neutral-400">
-          {register.shareClass.toLowerCase()} · org. nr {register.orgNr}
-        </span>
-      ),
+      foot: `${register.shareClass.toLowerCase()} · org. nr ${register.orgNr}`,
     },
     {
       icon: Users,
       label: "Shareholders",
       value: fmt.int(s.holders),
-      foot: (
-        <span className="text-neutral-400">
-          {s.companies} companies · {s.persons} private
-        </span>
-      ),
+      foot: `${s.companies} companies · ${s.persons} private`,
     },
     {
       icon: Crown,
       label: "Largest holder",
       value: fmt.pct(s.largest.pct),
-      foot: <span className="truncate text-neutral-400">{s.largest.name}</span>,
+      foot: s.largest.displayName ?? s.largest.name,
     },
     {
       icon: Building2,
       label: "Top 10 concentration",
       value: fmt.pct(s.top10Pct, 1),
-      foot: <span className="text-neutral-400">{fmt.pct(s.companySharesPct, 1)} held via companies</span>,
+      foot: `${fmt.pct(s.companySharesPct, 1)} held via companies`,
     },
     {
       icon: Globe2,
       label: "Domestic ownership",
       value: fmt.pct(s.domesticPct, 1),
-      foot: <span className="text-neutral-400">Norway · {s.countries} countries in total</span>,
+      foot: `Norway · ${s.countries} countries in total`,
     },
   ];
 
   return (
-    <div className="grid grid-cols-2 overflow-hidden rounded-sm border border-black/[0.12] bg-white md:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-black/[0.07] bg-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.03)] md:grid-cols-3 xl:grid-cols-5">
       {cards.map((c) => (
-        <div
-          key={c.label}
-          className="px-3.5 py-2.5 shadow-[inset_-1px_-1px_0_0_rgba(0,0,0,0.08)]"
-        >
-          <div className="flex items-center gap-1.5 text-[10.5px] font-medium tracking-[0.04em] text-neutral-500 uppercase">
-            <c.icon className="h-3 w-3 text-neutral-400" />
+        <div key={c.label} className="min-w-0 bg-white px-4 py-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-500">
+            <c.icon className="h-3.5 w-3.5 text-neutral-400" />
             {c.label}
           </div>
-          <div className="mt-1.5 truncate font-mono text-[18px] font-semibold leading-none tracking-tight text-neutral-900">
+          <div className="mt-1.5 truncate text-[20px] font-semibold leading-none tracking-tight tabular-nums text-neutral-900">
             {c.value}
           </div>
-          <div className="mt-1.5 truncate text-[11px]">{c.foot}</div>
+          <div className="mt-1.5 truncate text-[11.5px] text-neutral-400" title={c.foot}>
+            {c.foot}
+          </div>
         </div>
       ))}
     </div>

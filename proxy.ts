@@ -1,21 +1,21 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE } from "@/lib/auth";
 
 export default clerkMiddleware(async (auth, request) => {
   const { pathname } = request.nextUrl;
-  const { userId } = await auth();
-  const demoSession = request.cookies.get(SESSION_COOKIE)?.value;
-  const isAuthed = Boolean(userId || demoSession);
 
-  if (pathname.startsWith("/dashboard") && !isAuthed) {
-    const url = new URL("/login", request.url);
-    url.searchParams.set("next", pathname);
-    return NextResponse.redirect(url);
+  // Old password-login URL: send to Clerk sign-in.
+  if (pathname === "/login") {
+    return NextResponse.redirect(new URL("/sign-in", request.url));
   }
 
-  if (pathname === "/login" && isAuthed) {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
+  if (pathname.startsWith("/dashboard")) {
+    const { userId } = await auth();
+    if (!userId) {
+      const url = new URL("/sign-in", request.url);
+      url.searchParams.set("redirect_url", pathname);
+      return NextResponse.redirect(url);
+    }
   }
 
   return NextResponse.next();

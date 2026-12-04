@@ -1,4 +1,8 @@
-import { SHARES_OUTSTANDING, TRANSFER_COLUMNS, type Shareholder, type TransferKey } from "@/lib/data/aurora-equity";
+import { TRANSFER_COLUMNS, type Shareholder, type TransferKey } from "@/lib/data/aurora-equity";
+
+function totalShares(shareholders: Shareholder[]) {
+  return shareholders.reduce((sum, h) => sum + h.shares, 0) || 1;
+}
 
 export type LedgerEntryType = "credit" | "debit";
 
@@ -103,6 +107,7 @@ export function buildLedgerTransactions(
   liveTransactions: LedgerTransaction[] = []
 ): LedgerTransaction[] {
   const byId = new Map(shareholders.map((h) => [h.id, h]));
+  const outstanding = totalShares(shareholders);
   // Primary seller in the historical October batches is SEMANTIC AS (rank 1 / investorId 894577002)
   const semantic =
     shareholders.find((h) => h.investorId === "894577002" || h.name.toUpperCase() === "SEMANTIC AS") ??
@@ -141,7 +146,7 @@ export function buildLedgerTransactions(
       time: meta.time,
       batchGroup: col.group,
       shares,
-      pctOfCompany: (shares / SHARES_OUTSTANDING) * 100,
+      pctOfCompany: (shares / outstanding) * 100,
       sellerId,
       sellerName,
       sellerRank,
@@ -179,6 +184,7 @@ export function buildPersonTradeSummary(
   liveTransactions: LedgerTransaction[] = []
 ): PersonTradeSummary {
   const allTxs = buildLedgerTransactions(shareholders, liveTransactions);
+  const outstanding = totalShares(shareholders);
   const matching = allTxs.filter((tx) => tx.sellerId === holder.id || tx.buyerId === holder.id);
 
   const totalCredits = matching
@@ -228,7 +234,7 @@ export function buildPersonTradeSummary(
       counterpartyRank,
       balanceBefore,
       balanceAfter,
-      pctAfter: (balanceAfter / SHARES_OUTSTANDING) * 100,
+      pctAfter: (balanceAfter / outstanding) * 100,
     });
 
     balanceSeries.push({

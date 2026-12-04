@@ -5,14 +5,16 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChevronDown,
   Download,
-  FileSpreadsheet,
   Keyboard,
   Lock,
   LogOut,
-  Maximize2,
-  Minimize2,
+  Expand,
+  MessagesSquare,
+  Shrink,
+  SlidersHorizontal,
   Pencil,
   Plus,
   Rows2,
@@ -26,6 +28,8 @@ import { LogoMark } from "@/components/ui/Logo";
 import { RegisterKpis } from "@/components/dashboard/RegisterKpis";
 import { ShareholderDrawer } from "@/components/dashboard/ShareholderDrawer";
 import { ForumBoard } from "@/components/dashboard/ForumBoard";
+import { ForumNotifications } from "@/components/dashboard/ForumNotifications";
+import { useForumFeed } from "@/components/dashboard/useForumFeed";
 import { RegistrarChatDrawer, type StagedAction } from "@/components/dashboard/RegistrarChatDrawer";
 import { SheetGrid, formatKind, toCSV, type Stats } from "@/components/dashboard/SheetGrid";
 import { companyHoldingsColumns, companyMatrixColumns, ledgerSheetColumns, registerLogColumns, shareholderColumns } from "@/components/dashboard/sheets";
@@ -34,6 +38,8 @@ import { buildCompanyMatrix } from "@/lib/data/company-matrix";
 import { buildLedgerTransactions } from "@/lib/data/ledger";
 import { composeRegister, eventsToLiveLedger, type RegisterEvent } from "@/lib/data/register-log";
 import { canWriteDashboard, type Stakeholder } from "@/lib/auth";
+import type { RegisterInfo } from "@/lib/data/registers";
+import { RegisterSwitcher } from "@/components/dashboard/RegisterSwitcher";
 import { fmt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -41,27 +47,32 @@ const SHEETS = [
   { id: "register", label: "Aurora Equity" },
   { id: "ledger", label: "Trade Ledger" },
   { id: "log", label: "Register log" },
-  { id: "forum", label: "Forum" },
   { id: "companies", label: "Companies" },
   { id: "matrix", label: "Ownership matrix" },
 ] as const;
 type SheetId = (typeof SHEETS)[number]["id"];
 type KindFilter = "all" | ShareholderKind;
 
-type Props = { user: Stakeholder; capTable: AuroraEquityRegister; events: RegisterEvent[] };
+type Props = {
+  user: Stakeholder;
+  registerInfo: RegisterInfo;
+  capTable: AuroraEquityRegister;
+  events: RegisterEvent[];
+  /** When set, the dashboard opens focused on this one shareholder. */
+  focusHolderId?: string | null;
+};
 
-export function Dashboard({ user, capTable, events }: Props) {
+export function Dashboard({ user, registerInfo, capTable, events, focusHolderId = null }: Props) {
   const router = useRouter();
   const { signOut } = useClerk();
   const canWrite = Boolean(user.canWrite && canWriteDashboard(user.email));
-  const [sheet, setSheet] = useState<SheetId>("register");
+  const [sheet, setSheet] = useState<SheetId>(focusHolderId ? "ledger" : "register");
   const [direction, setDirection] = useState(1);
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [density, setDensity] = useState<"compact" | "comfortable">("comfortable");
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [holderDrawer, setHolderDrawer] = useState<Shareholder | null>(null);
-  const [fullscreen, setFullscreen] = useState(false);
   const [stats, setStats] = useState<Stats | null>(null);
   const [toast, setToast] = useState<{ id: number; msg: string } | null>(null);
   const [shareholdersState, setShareholdersState] = useState<Shareholder[]>(capTable.shareholders);
@@ -69,7 +80,40 @@ export function Dashboard({ user, capTable, events }: Props) {
   const [showBatchCols, setShowBatchCols] = useState(false);
   const [writeModalOpen, setWriteModalOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [forumCount, setForumCount] = useState(0);
+  const [forumOpen, setForumOpen] = useState(false);
+  // Links in notification e-mails end in ?forum=open: open the forum panel straight away.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("forum") !== "open") return;
+    setForumOpen(true);
+    url.searchParams.delete("forum");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [spreadsheetMode, setSpreadsheetMode] = useState(false);
+
+  // Remember view preferences in this browser.
+  useEffect(() => {
+    const saved = window.localStorage.getItem("aurora-dashboard-view");
+    if (!saved) return;
+    try {
+      const v = JSON.parse(saved) as { density?: "compact" | "comfortable"; spreadsheetMode?: boolean };
+      if (v.density === "compact" || v.density === "comfortable") setDensity(v.density);
+      if (typeof v.spreadsheetMode === "boolean") setSpreadsheetMode(v.spreadsheetMode);
+    } catch {
+      /* ignore bad saved value */
+    }
+  }, []);
+  useEffect(() => {
+    window.localStorage.setItem("aurora-dashboard-view", JSON.stringify({ density, spreadsheetMode }));
+  }, [density, spreadsheetMode]);
+  const forumFeed = useForumFeed(registerInfo.id, user.email);
+  const openForumOffers = forumFeed.forum.offers.filter((o) => o.status === "open" || o.status === "matched").length;
+  const { markSeen: markForumSeen } = forumFeed;
+  // While the forum panel is open, everything arriving counts as read.
+  useEffect(() => {
+    if (forumOpen) markForumSeen();
+  }, [forumOpen, markForumSeen, forumFeed.forum.messages.length]);
   const [newHolder, setNewHolder] = useState({
     name: "",
     firstName: "",
@@ -95,31 +139,68 @@ export function Dashboard({ user, capTable, events }: Props) {
     [capTable.asOf, capTable.name, capTable.orgNr, capTable.shareClass, shareholdersState]
   );
   const liveTransactions = useMemo(() => eventsToLiveLedger(eventsState), [eventsState]);
+  const focusHolder = useMemo(
+    () => (focusHolderId ? liveCapTable.shareholders.find((h) => h.id === focusHolderId) ?? null : null),
+    [focusHolderId, liveCapTable.shareholders]
+  );
 
   const applyPersisted = useCallback((register: AuroraEquityRegister, nextEvents: RegisterEvent[]) => {
     setShareholdersState(register.shareholders);
     setEventsState(nextEvents);
   }, []);
 
+  // Keep the register live: re-pull every 15s and apply only when something was written since.
+  const syncSignature = useRef("");
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/register")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled || !data?.register) return;
-        applyPersisted(data.register, data.events ?? []);
-      })
-      .catch(() => {
-        /* keep the seeded book on screen */
-      });
+    const pull = () => {
+      fetch(`/api/register?register=${encodeURIComponent(registerInfo.id)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (cancelled || !data?.register) return;
+          const nextEvents: RegisterEvent[] = data.events ?? [];
+          const signature = `${data.register.shareholders.length}:${nextEvents.length}:${nextEvents.at(-1)?.id ?? ""}`;
+          if (signature !== syncSignature.current) {
+            syncSignature.current = signature;
+            applyPersisted(data.register, nextEvents);
+          }
+        })
+        .catch(() => {
+          /* keep the last book on screen */
+        });
+    };
+    pull();
+    const t = window.setInterval(pull, 15000);
     return () => {
       cancelled = true;
+      window.clearInterval(t);
     };
-  }, [applyPersisted]);
+  }, [applyPersisted, registerInfo.id]);
 
   const notify = useCallback((msg: string) => setToast({ id: Date.now(), msg }), []);
   const closeHolderDrawer = useCallback(() => setHolderDrawer(null), []);
-  const toggleFullscreen = useCallback(() => setFullscreen((f) => !f), []);
+  const [entireScreen, setEntireScreen] = useState(false);
+
+  // "Entire screen" = real browser full screen (hides tabs, address bar and taskbar).
+  useEffect(() => {
+    const onChange = () => {
+      setEntireScreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  const toggleEntireScreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      return;
+    }
+    if (!document.documentElement.requestFullscreen) {
+      notify("This browser does not support full screen mode.");
+      return;
+    }
+    document.documentElement.requestFullscreen().catch(() => notify("The browser blocked full screen mode."));
+  }, [notify]);
 
   useEffect(() => {
     if (!toast) return;
@@ -136,10 +217,10 @@ export function Dashboard({ user, capTable, events }: Props) {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
         setChatOpen((o) => !o);
+      } else if (e.key === "Escape" && forumOpen) {
+        setForumOpen(false);
       } else if (e.key === "Escape" && chatOpen) {
         setChatOpen(false);
-      } else if (e.key === "Escape" && fullscreen && !holderDrawer && !menuOpen && !chatOpen) {
-        setFullscreen(false);
       } else if (
         e.key.toLowerCase() === "f" &&
         !e.metaKey &&
@@ -148,12 +229,12 @@ export function Dashboard({ user, capTable, events }: Props) {
         !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
       ) {
         e.preventDefault();
-        setFullscreen((v) => !v);
+        toggleEntireScreen();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fullscreen, holderDrawer, menuOpen, chatOpen]);
+  }, [chatOpen, forumOpen, toggleEntireScreen]);
 
   const holdersRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -174,13 +255,16 @@ export function Dashboard({ user, capTable, events }: Props) {
 
   const ledgerRows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return allLedgerRows;
-    return allLedgerRows.filter((tx) =>
+    const base = focusHolder
+      ? allLedgerRows.filter((tx) => tx.sellerId === focusHolder.id || tx.buyerId === focusHolder.id)
+      : allLedgerRows;
+    if (!q) return base;
+    return base.filter((tx) =>
       `${tx.id} ${tx.dateLabel} ${tx.batchGroup} ${tx.sellerName} ${tx.buyerName} ${tx.shares} ${tx.auditHash}`
         .toLowerCase()
         .includes(q)
     );
-  }, [allLedgerRows, query]);
+  }, [allLedgerRows, focusHolder, query]);
 
   const selectHolderById = useCallback(
     (holderId: string) => {
@@ -224,33 +308,35 @@ export function Dashboard({ user, capTable, events }: Props) {
   );
   const logRows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const rows = [...eventsState].reverse();
+    const rows = [...eventsState]
+      .reverse()
+      .filter((e) => !focusHolder || e.holderId === focusHolder.id || e.counterpartyId === focusHolder.id);
     if (!q) return rows;
     return rows.filter((e) =>
       `${e.kind} ${e.holderName} ${e.counterpartyName ?? ""} ${e.field ?? ""} ${e.note ?? ""} ${e.actor} ${e.source} ${e.auditHash}`
         .toLowerCase()
         .includes(q)
     );
-  }, [eventsState, query]);
-  const mCols = useMemo(() => companyMatrixColumns(), []);
+  }, [eventsState, focusHolder, query]);
+  const mCols = useMemo(() => companyMatrixColumns(registerInfo.shortName), [registerInfo.shortName]);
+  const sheetLabel = (id: SheetId) => (id === "register" ? registerInfo.shortName : SHEETS.find((s) => s.id === id)?.label ?? id);
   const logCols = useMemo(() => registerLogColumns(), []);
   const lCols = useMemo(() => ledgerSheetColumns(selectHolderById), [selectHolderById]);
   const sCols = useMemo(
     () =>
       shareholderColumns({
-        showBatchColumns: showBatchCols,
+        showBatchColumns: showBatchCols && registerInfo.hasBatchColumns,
         allShareholders: liveCapTable.shareholders,
         liveTransactions,
         onInspectHolder: setHolderDrawer,
       }),
-    [showBatchCols, liveCapTable.shareholders, liveTransactions]
+    [showBatchCols, registerInfo.hasBatchColumns, liveCapTable.shareholders, liveTransactions]
   );
 
   const counts: Record<SheetId, number> = {
     register: holdersRows.length,
     ledger: ledgerRows.length,
     log: logRows.length,
-    forum: forumCount,
     companies: companyRows.length,
     matrix: matrixRows.length,
   };
@@ -263,10 +349,6 @@ export function Dashboard({ user, capTable, events }: Props) {
   }
 
   function exportCSV() {
-    if (sheet === "forum") {
-      notify("Forum is a live board, not a spreadsheet export.");
-      return;
-    }
     const csv =
       sheet === "register"
         ? toCSV(sCols, holdersRows)
@@ -281,18 +363,17 @@ export function Dashboard({ user, capTable, events }: Props) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `aurora-equity-${sheet}-${capTable.asOf}.csv`;
+    a.download = `${registerInfo.id}-${sheet}-${capTable.asOf}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    notify(`Exported ${SHEETS.find((s) => s.id === sheet)?.label} as CSV`);
+    notify(`Exported ${sheetLabel(sheet)} as CSV`);
   }
 
   async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
     try {
-      await signOut({ redirectUrl: "/login" });
+      await signOut({ redirectUrl: "/sign-in" });
     } catch {
-      router.push("/login");
+      router.push("/sign-in");
       router.refresh();
     }
   }
@@ -307,7 +388,7 @@ export function Dashboard({ user, capTable, events }: Props) {
       const res = await fetch("/api/register/write", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "cell-update", source: "grid", id: row.id, columnKey, value: rawValue }),
+        body: JSON.stringify({ register: registerInfo.id, action: "cell-update", source: "grid", id: row.id, columnKey, value: rawValue }),
       });
 
       const data = await res.json().catch(() => ({}));
@@ -337,7 +418,7 @@ export function Dashboard({ user, capTable, events }: Props) {
     const res = await fetch("/api/register/write", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "add-shareholder", source: "modal", holder: newHolder }),
+      body: JSON.stringify({ register: registerInfo.id, action: "add-shareholder", source: "modal", holder: newHolder }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.register) {
@@ -374,7 +455,7 @@ export function Dashboard({ user, capTable, events }: Props) {
         const res = await fetch("/api/register/write", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          body: JSON.stringify({ register: registerInfo.id,
             action: "transfer-shares",
             source: "copilot",
             shares: action.shares,
@@ -400,7 +481,7 @@ export function Dashboard({ user, capTable, events }: Props) {
         const res = await fetch("/api/register/write", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "add-shareholder", source: "copilot", holder: action }),
+          body: JSON.stringify({ register: registerInfo.id, action: "add-shareholder", source: "copilot", holder: action }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.register) {
@@ -415,7 +496,7 @@ export function Dashboard({ user, capTable, events }: Props) {
         const res = await fetch("/api/register/write", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          body: JSON.stringify({ register: registerInfo.id,
             action: "cell-update",
             source: "copilot",
             id: action.holderId,
@@ -443,7 +524,7 @@ export function Dashboard({ user, capTable, events }: Props) {
       const res = await fetch("/api/register/write", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "revert", source: "revert", target: action }),
+        body: JSON.stringify({ register: registerInfo.id, action: "revert", source: "revert", target: action }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.register) {
@@ -456,28 +537,28 @@ export function Dashboard({ user, capTable, events }: Props) {
     [applyPersisted, canWrite, eventsState, notify]
   );
 
-  const gridProps = { density, onStats: setStats, onNotice: notify, canWrite };
+  const gridProps = { density, onStats: setStats, onNotice: notify, canWrite, spreadsheetMode };
 
   return (
     <div className="fixed inset-0 flex flex-col bg-[#f5f5f7] text-neutral-900 [color-scheme:light] selection:bg-[#0a84ff]/20 selection:text-neutral-900">
       {/* App bar */}
-      <header className="relative z-30 flex h-14 shrink-0 items-center gap-3 border-b border-black/[0.06] bg-white/75 px-3 backdrop-blur-xl md:px-4">
+      <header
+        className={cn(
+          "relative z-40 flex h-14 shrink-0 items-center gap-3 border-b border-black/[0.06] bg-white/75 px-3 backdrop-blur-xl md:px-4",
+          entireScreen && "hidden"
+        )}
+      >
         <Link href="/" className="flex items-center gap-2 rounded-lg p-1 transition-colors hover:bg-black/[0.04]" aria-label="Aurora Equity website">
           <LogoMark className="h-6 w-6" />
         </Link>
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="hidden h-8 w-8 place-items-center rounded-lg bg-[#30d158]/12 text-[#248a3d] sm:grid">
-            <FileSpreadsheet className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="truncate text-[14px] font-semibold leading-tight">Shareholder Register</div>
-            <div className="truncate text-[11px] text-neutral-500">
-              {user.entity} · as of {fmt.date(capTable.asOf)}
-            </div>
-          </div>
-        </div>
+        <RegisterSwitcher
+          current={registerInfo}
+          subtitle={`${user.entity} · as of ${fmt.date(capTable.asOf)}`}
+          holders={liveCapTable.shareholders}
+          currentHolderId={focusHolder?.id ?? null}
+        />
 
-        <label className="group mx-auto hidden h-9 w-full max-w-md items-center gap-2 rounded-xl bg-black/[0.045] px-3 transition-all focus-within:bg-white focus-within:shadow-[0_0_0_3px_rgba(10,132,255,0.25)] md:flex">
+        <label className="group mx-auto hidden h-9 min-w-0 flex-1 max-w-md items-center gap-2 rounded-xl bg-black/[0.045] px-3 transition-all focus-within:bg-white focus-within:shadow-[0_0_0_3px_rgba(10,132,255,0.25)] md:flex">
           <Search className="h-4 w-4 text-neutral-400" />
           <input
             ref={searchRef}
@@ -497,71 +578,75 @@ export function Dashboard({ user, capTable, events }: Props) {
           <kbd className="rounded-md border border-black/10 bg-white px-1.5 py-0.5 font-sans text-[10px] text-neutral-400">Ctrl K</kbd>
         </label>
 
-        <div className="ml-auto flex items-center gap-2 md:ml-0">
-          {canWrite ? (
-            <span className="hidden items-center gap-1.5 rounded-full bg-[#0a84ff]/12 px-2.5 py-1 text-[11px] font-medium text-[#0a6bd6] lg:inline-flex">
-              <Pencil className="h-3 w-3" /> Write access · {user.email}
-            </span>
-          ) : (
-            <span
-              title="Only paal@synx.tools and thiru@synx.tools have write access"
-              className="hidden items-center gap-1.5 rounded-full bg-black/[0.05] px-2.5 py-1 text-[11px] font-medium text-neutral-600 lg:inline-flex"
-            >
-              <Lock className="h-3 w-3" /> Read-only
-            </span>
-          )}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 xl:gap-2">
           {canWrite && isRegister && (
             <button
               onClick={() => setWriteModalOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0a84ff] px-3 text-[13px] font-medium text-white shadow-[0_1px_2px_rgba(10,132,255,0.28)] transition-all hover:bg-[#0070e0] active:scale-[0.97]"
+              title="Write a new shareholder entry"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0a84ff] px-2.5 text-[13px] font-medium text-white shadow-[0_1px_2px_rgba(10,132,255,0.28)] transition-all hover:bg-[#0070e0] active:scale-[0.97] xl:px-3"
             >
               <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">Write entry</span>
+              <span className="hidden lg:inline">Write entry</span>
             </button>
           )}
+          <button
+            onClick={() => setForumOpen(true)}
+            title="Open the shareholder forum"
+            className={cn(
+              "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97] xl:px-3",
+              forumOpen
+                ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]"
+                : "border-black/[0.08] bg-white text-neutral-800 hover:bg-neutral-50"
+            )}
+          >
+            <MessagesSquare className="h-4 w-4 text-[#0a84ff]" />
+            <span className="hidden lg:inline">Forum</span>
+            {openForumOffers > 0 && (
+              <span className="rounded-full bg-[#0a84ff]/12 px-1.5 text-[11px] tabular-nums text-[#0a6bd6]" title="Open offers">
+                {openForumOffers}
+              </span>
+            )}
+          </button>
+          <ForumNotifications
+            notifications={forumFeed.notifications}
+            unreadCount={forumFeed.unreadCount}
+            seenAt={forumFeed.seenAt}
+            userEmail={user.email}
+            onOpenForum={() => setForumOpen(true)}
+            onMarkSeen={forumFeed.markSeen}
+          />
           <button
             onClick={() => setChatOpen((o) => !o)}
             title="Open Registrar Copilot (Ctrl+J)"
             className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97]",
+              "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97] xl:px-3",
               chatOpen
                 ? "border-[#231d3a] bg-[#231d3a] text-white"
                 : "border-black/[0.08] bg-white text-neutral-800 hover:bg-neutral-50"
             )}
           >
             <Sparkles className="h-3.5 w-3.5 text-[#0a84ff]" />
-            <span className="hidden sm:inline">Copilot</span>
+            <span className="hidden lg:inline">Copilot</span>
           </button>
-          <span className="hidden items-center gap-1.5 rounded-full bg-[#30d158]/12 px-2.5 py-1 text-[11px] font-medium text-[#248a3d] lg:inline-flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#30d158] animate-pulse-soft" /> Live
-          </span>
-          <button
-            onClick={toggleFullscreen}
-            title={fullscreen ? "Exit full screen (F or Esc)" : "View full screen (F)"}
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97]",
-              fullscreen
-                ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]"
-                : "border-black/[0.08] bg-white text-neutral-800 hover:bg-neutral-50"
-            )}
-          >
-            {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-            <span className="hidden sm:inline">{fullscreen ? "Exit full screen" : "View full screen"}</span>
-          </button>
-          <button
-            onClick={exportCSV}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-3 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all hover:bg-neutral-50 active:scale-[0.97]"
-          >
-            <Download className="h-4 w-4" />
-            <span className="hidden sm:inline">Export</span>
-          </button>
+
+          <span className="mx-0.5 hidden h-6 w-px bg-black/[0.08] sm:block" />
+
           <div className="relative">
             <button
               onClick={() => setMenuOpen((o) => !o)}
-              className="flex h-9 items-center gap-2 rounded-xl pl-1 pr-2 transition-colors hover:bg-black/[0.04]"
+              title={canWrite ? `Write access · ${user.email}` : "Read-only access"}
+              className="flex h-9 items-center gap-1.5 rounded-xl pl-1 pr-1.5 transition-colors hover:bg-black/[0.04]"
             >
-              <span className="grid h-7 w-7 place-items-center rounded-full bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[11px] font-semibold text-white">
-                {user.name.split(" ").map((n) => n[0]).join("")}
+              <span className="relative grid h-7 w-7 place-items-center rounded-full bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[11px] font-semibold text-white">
+                {user.name.split(" ").map((n) => n[0]).join("").slice(0, 3)}
+                <span
+                  className={cn(
+                    "absolute -right-0.5 -bottom-0.5 grid h-3.5 w-3.5 place-items-center rounded-full ring-2 ring-white",
+                    canWrite ? "bg-[#0a84ff]" : "bg-neutral-400"
+                  )}
+                >
+                  {canWrite ? <Pencil className="h-2 w-2 text-white" /> : <Lock className="h-2 w-2 text-white" />}
+                </span>
               </span>
               <ChevronDown className={cn("h-3.5 w-3.5 text-neutral-400 transition-transform", menuOpen && "rotate-180")} />
             </button>
@@ -570,6 +655,15 @@ export function Dashboard({ user, capTable, events }: Props) {
                 <div className="text-[13px] font-semibold">{user.name}</div>
                 <div className="text-[12px] text-neutral-500">{user.role}</div>
                 <div className="text-[12px] text-neutral-500">{user.email}</div>
+                <div
+                  className={cn(
+                    "mt-2 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                    canWrite ? "bg-[#0a84ff]/12 text-[#0a6bd6]" : "bg-black/[0.05] text-neutral-600"
+                  )}
+                >
+                  {canWrite ? <Pencil className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+                  {canWrite ? "Write access" : "Read-only"}
+                </div>
               </div>
               <Link href="/" className="flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] hover:bg-black/[0.04]">
                 Back to aurora-as.com
@@ -582,9 +676,14 @@ export function Dashboard({ user, capTable, events }: Props) {
         </div>
       </header>
 
-      <div className={cn("flex min-h-0 flex-1 flex-col", fullscreen ? "gap-2 p-2 md:px-3 md:pb-2.5 md:pt-2" : "gap-2.5 p-2.5 md:p-3.5")}>
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col",
+          entireScreen ? "gap-0 p-0" : "gap-2.5 p-2.5 md:p-3.5"
+        )}
+      >
         <AnimatePresence initial={false}>
-          {!fullscreen && (
+          {!entireScreen && !focusHolder && (
             <motion.div
               key="overview"
               initial={{ opacity: 0, height: 0 }}
@@ -593,11 +692,19 @@ export function Dashboard({ user, capTable, events }: Props) {
               transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
               className="flex flex-col gap-2.5 overflow-hidden"
             >
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <h1 suppressHydrationWarning className="text-[19px] font-semibold tracking-tight">
+              <div className="flex min-w-0 items-center justify-between gap-4 px-0.5">
+                <h1 suppressHydrationWarning className="flex shrink-0 items-center gap-2 text-[17px] font-semibold tracking-tight">
                   Welcome, {user.name.split(" ")[0]}
+                  {registerInfo.sample && (
+                    <span
+                      title="Generated opening register for this portfolio company. Trades and edits you make here are saved for real."
+                      className="rounded-full bg-[#ff9f0a]/15 px-2 py-0.5 text-[11px] font-medium tracking-normal text-[#b25000]"
+                    >
+                      Sample register
+                    </span>
+                  )}
                 </h1>
-                <p className="text-[12.5px] text-neutral-500">
+                <p className="min-w-0 truncate text-[12.5px] text-neutral-500">
                   {sheet === "companies"
                     ? `${liveCapTable.summary.companies} registered companies on the ${capTable.name} register · ${fmt.pct(liveCapTable.summary.companySharesPct, 1)} of share capital`
                     : sheet === "matrix"
@@ -616,7 +723,7 @@ export function Dashboard({ user, capTable, events }: Props) {
         </AnimatePresence>
 
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn("flex flex-wrap items-center gap-2", entireScreen && "hidden")}>
           <AnimatePresence initial={false}>
             {isRegister && (
               <motion.div
@@ -637,19 +744,25 @@ export function Dashboard({ user, capTable, events }: Props) {
                     { value: "person", label: `Private · ${liveCapTable.summary.persons}` },
                   ]}
                 />
+                {registerInfo.hasBatchColumns && (
                 <button
                   type="button"
                   onClick={() => setShowBatchCols((v) => !v)}
-                  title="Toggle the 24 raw batch transfer columns vs clean ledger summary"
-                  className={cn(
-                    "inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-medium transition-all active:scale-[0.97]",
-                    showBatchCols
-                      ? "border-[#0a84ff]/35 bg-[#0a84ff]/10 text-[#0a6bd6]"
-                      : "border-black/[0.08] bg-white text-neutral-700 hover:bg-neutral-50"
-                  )}
+                  title="Show or hide the 24 historical October batch transfer columns"
+                  aria-pressed={showBatchCols}
+                  className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13px] font-medium transition-all active:scale-[0.97]", showBatchCols ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]" : "border-black/[0.08] bg-white text-neutral-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:bg-neutral-50")}
                 >
-                  <span>{showBatchCols ? "Hide 24 batch cols" : "Show 24 batch cols"}</span>
+                  <span
+                    className={cn(
+                      "grid h-3.5 w-3.5 place-items-center rounded-[4px] border transition-colors",
+                      showBatchCols ? "border-[#0a84ff] bg-[#0a84ff] text-white" : "border-black/25 bg-white"
+                    )}
+                  >
+                    {showBatchCols && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                  </span>
+                  Batch columns
                 </button>
+                )}
               </motion.div>
             )}
           </AnimatePresence>
@@ -659,40 +772,111 @@ export function Dashboard({ user, capTable, events }: Props) {
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className="w-28 bg-transparent text-[13px] focus:outline-none" />
           </label>
 
-          <Segmented
-            id="density"
-            value={density}
-            onChange={setDensity}
-            options={[
-              { value: "comfortable", label: <Rows2 className="h-4 w-4" />, title: "Comfortable rows" },
-              { value: "compact", label: <Rows4 className="h-4 w-4" />, title: "Compact rows" },
-            ]}
-          />
-
-          <span className="ml-auto hidden items-center gap-1.5 text-[12px] text-neutral-400 xl:flex">
-            <Keyboard className="h-3.5 w-3.5" /> Arrow keys to move · Shift to select · Ctrl C to copy ·{" "}
-            {canWrite && isRegister ? "Double-click or Enter to edit cell · " : ""}Enter on a shareholder for details · F for full screen
-          </span>
+          <div className="relative ml-auto">
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen((o) => !o)}
+              title="View options and keyboard shortcuts"
+              aria-label="View options"
+              className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13px] font-medium transition-all active:scale-[0.97]", shortcutsOpen ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]" : "border-black/[0.08] bg-white text-neutral-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:bg-neutral-50")}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>View</span>
+            </button>
+            <Popover open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} className="right-0 w-72">
+              <div className="space-y-3 border-b border-black/[0.06] px-3 pt-3 pb-3">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[12.5px] text-neutral-700">Row height</span>
+                  <Segmented
+                    id="density-menu"
+                    value={density}
+                    onChange={setDensity}
+                    options={[
+                      { value: "comfortable", label: <Rows2 className="h-4 w-4" />, title: "Comfortable rows" },
+                      { value: "compact", label: <Rows4 className="h-4 w-4" />, title: "Compact rows" },
+                    ]}
+                  />
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={spreadsheetMode}
+                  onClick={() => setSpreadsheetMode((v) => !v)}
+                  className="flex w-full items-center justify-between gap-3 text-left"
+                >
+                  <span>
+                    <span className="block text-[12.5px] text-neutral-700">Spreadsheet tools</span>
+                    <span className="block text-[11px] text-neutral-400">Formula bar, A·B·C columns, cell borders</span>
+                  </span>
+                  <span
+                    className={cn(
+                      "relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors duration-200",
+                      spreadsheetMode ? "bg-[#30d158]" : "bg-black/[0.15]"
+                    )}
+                  >
+                    <motion.span
+                      layout
+                      transition={{ type: "spring", stiffness: 600, damping: 35 }}
+                      className={cn(
+                        "absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.25)]",
+                        spreadsheetMode ? "right-[2px]" : "left-[2px]"
+                      )}
+                    />
+                  </span>
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5 px-3 pt-2.5 pb-1.5 text-[12px] font-semibold text-neutral-900">
+                <Keyboard className="h-3.5 w-3.5 text-neutral-400" /> Keyboard shortcuts
+              </div>
+              <dl className="space-y-1 px-3 pb-3 text-[12.5px]">
+                {(
+                  [
+                    ["Move between cells", "Arrow keys"],
+                    ["Select a range", "Shift + arrows"],
+                    ["Copy selection", "Ctrl C"],
+                    ...(canWrite && isRegister ? ([["Edit a cell", "Enter / double-click"]] as const) : []),
+                    ["Shareholder details", "Enter"],
+                    ["Search", "Ctrl K"],
+                    ["Copilot", "Ctrl J"],
+                    ["Entire screen", "F"],
+                  ] as const
+                ).map(([label, keys]) => (
+                  <div key={label} className="flex items-center justify-between gap-3">
+                    <dt className="text-neutral-600">{label}</dt>
+                    <dd>
+                      <kbd className="rounded-md border border-black/10 bg-neutral-50 px-1.5 py-0.5 font-sans text-[11px] text-neutral-600">
+                        {keys}
+                      </kbd>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </Popover>
+          </div>
 
           <button
-            onClick={toggleFullscreen}
-            title={fullscreen ? "Exit full screen (F or Esc)" : "View full screen (F)"}
-            className={cn(
-              "ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium transition-all active:scale-[0.97] xl:ml-0",
-              fullscreen
-                ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]"
-                : "border-black/[0.08] bg-white text-neutral-700 hover:bg-neutral-50"
-            )}
+            onClick={toggleEntireScreen}
+            title={entireScreen ? "Exit entire screen (F or Esc)" : "Use the entire screen (F)"}
+            className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13px] font-medium transition-all active:scale-[0.97]", entireScreen ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]" : "border-black/[0.08] bg-white text-neutral-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:bg-neutral-50")}
           >
-            {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-            <span>{fullscreen ? "Exit full screen" : "View full screen"}</span>
+            {entireScreen ? <Shrink className="h-3.5 w-3.5" /> : <Expand className="h-3.5 w-3.5" />}
+            <span>{entireScreen ? "Exit entire screen" : "Entire screen"}</span>
+          </button>
+          <button
+            onClick={exportCSV}
+            title="Export this sheet as CSV"
+            className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13px] font-medium transition-all active:scale-[0.97]", "border-black/[0.08] bg-white text-neutral-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:bg-neutral-50")}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export</span>
           </button>
         </div>
 
         {/* Workbook */}
         <div
           className={cn(
-            "flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-black/[0.1] bg-white"
+            "flex min-h-0 flex-1 flex-col overflow-hidden bg-white",
+            entireScreen ? "rounded-none border-0" : "rounded-xl border border-black/[0.08] shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
           )}
         >
           <div className="relative min-h-0 flex-1">
@@ -746,15 +930,6 @@ export function Dashboard({ user, capTable, events }: Props) {
                     canWrite={false}
                   />
                 )}
-                {sheet === "forum" && (
-                  <ForumBoard
-                    user={user}
-                    register={liveCapTable}
-                    onSettled={applyPersisted}
-                    onNotice={notify}
-                    onCount={setForumCount}
-                  />
-                )}
                 {sheet === "companies" && (
                   <SheetGrid
                     id="companies"
@@ -802,7 +977,7 @@ export function Dashboard({ user, capTable, events }: Props) {
                       transition={{ type: "spring", stiffness: 500, damping: 38 }}
                     />
                   )}
-                  <span className="relative">{s.label}</span>
+                  <span className="relative">{sheetLabel(s.id)}</span>
                   <span className={cn("relative rounded-full px-1.5 text-[11px] tabular-nums", sheet === s.id ? "bg-[#0a84ff]/12 text-[#0a6bd6]" : "bg-black/[0.05] text-neutral-500")}>
                     {counts[s.id]}
                   </span>
@@ -813,6 +988,52 @@ export function Dashboard({ user, capTable, events }: Props) {
           </div>
         </div>
       </div>
+
+      {entireScreen && (
+        <button
+          onClick={toggleEntireScreen}
+          title="Exit entire screen (Esc or F)"
+          className="fixed right-3 bottom-14 z-50 inline-flex h-9 items-center gap-1.5 rounded-full border-2 border-black bg-white px-3.5 text-[12.5px] font-semibold text-black shadow-[0_4px_14px_rgba(0,0,0,0.18)] transition-all hover:bg-black hover:text-white active:scale-[0.97]"
+        >
+          <Shrink className="h-3.5 w-3.5" /> Exit entire screen
+          <kbd className="rounded border border-current/30 px-1 font-sans text-[10px] font-medium opacity-70">Esc</kbd>
+        </button>
+      )}
+
+      <AnimatePresence>
+        {forumOpen && (
+          <>
+            <motion.div
+              key="forum-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setForumOpen(false)}
+              className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[2px]"
+            />
+            <motion.aside
+              key="forum-panel"
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", stiffness: 380, damping: 38 }}
+              className="fixed top-0 right-0 bottom-0 z-[55] flex w-[min(620px,100vw)] flex-col border-l border-black/[0.08] bg-white shadow-2xl"
+              onKeyDown={(e) => e.key === "Escape" && setForumOpen(false)}
+            >
+              <ForumBoard
+                user={user}
+                registerId={registerInfo.id}
+                register={liveCapTable}
+                forum={forumFeed.forum}
+                onForum={forumFeed.setForum}
+                onSettled={applyPersisted}
+                onNotice={notify}
+                onClose={() => setForumOpen(false)}
+              />
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
 
       <ShareholderDrawer
         holder={holderDrawer}
@@ -827,6 +1048,7 @@ export function Dashboard({ user, capTable, events }: Props) {
         onOpen={() => setChatOpen(true)}
         onClose={() => setChatOpen(false)}
         register={liveCapTable}
+        registerId={registerInfo.id}
         canWrite={canWrite}
         userEmail={user.email}
         onExecuteAction={handleExecuteChatAction}

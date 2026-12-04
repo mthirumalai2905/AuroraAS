@@ -76,6 +76,8 @@ type Props<R> = {
   emptyMessage?: string;
   canWrite?: boolean;
   onWriteCell?: (row: R, columnKey: string, value: string) => void;
+  /** Show the formula bar, column letters and full cell borders (Excel-style). */
+  spreadsheetMode?: boolean;
 };
 
 export function SheetGrid<R>({
@@ -90,7 +92,10 @@ export function SheetGrid<R>({
   emptyMessage = "No rows match your filters.",
   canWrite = false,
   onWriteCell,
+  spreadsheetMode = false,
 }: Props<R>) {
+  const tools = spreadsheetMode;
+  const letterH = tools ? LETTER_H : 0;
   const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
   const [anchor, setAnchor] = useState<Pos>({ r: 0, c: 0 });
   const [focus, setFocus] = useState<Pos>({ r: 0, c: 0 });
@@ -307,6 +312,7 @@ export function SheetGrid<R>({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {tools && (
       <div className="flex h-10 shrink-0 items-center gap-3 border-b border-black/[0.06] bg-white px-3 text-[13px]">
         <motion.span
           key={cellRef}
@@ -333,6 +339,7 @@ export function SheetGrid<R>({
           </span>
         )}
       </div>
+      )}
 
       <motion.div
         layoutScroll
@@ -345,6 +352,7 @@ export function SheetGrid<R>({
       >
         <div className="relative w-max min-w-full">
           {/* column letters */}
+          {tools && (
           <div className="sticky top-0 z-30 flex w-max min-w-full" style={{ height: LETTER_H }}>
             <button
               onClick={() => {
@@ -383,10 +391,14 @@ export function SheetGrid<R>({
             })}
             <div className="flex-1 border-b border-black/[0.07] bg-[#f6f6f8]" />
           </div>
+          )}
 
           {/* titles */}
-          <div className="sticky z-30 flex w-max min-w-full" style={{ top: LETTER_H, height: TITLE_H }}>
-            <div className="sticky left-0 z-10 shrink-0 border-b border-r border-black/[0.07] bg-[#fbfbfc]" style={{ width: ROWNUM_W }} />
+          <div className="sticky z-30 flex w-max min-w-full" style={{ top: letterH, height: TITLE_H }}>
+            <div
+              className={cn("sticky left-0 z-10 shrink-0 border-b border-black/[0.07]", tools ? "border-r bg-[#fbfbfc]" : "bg-white")}
+              style={{ width: ROWNUM_W }}
+            />
             {columns.map((col, c) => {
               const active = sort?.key === col.key;
               return (
@@ -394,7 +406,10 @@ export function SheetGrid<R>({
                   key={col.key}
                   onClick={() => toggleSort(col.key, col.kind)}
                   className={cn(
-                    "group/h flex shrink-0 items-center gap-1.5 border-b border-r border-black/[0.07] bg-[#fbfbfc] px-3 text-[12px] font-semibold text-neutral-600 transition-colors hover:bg-[#f3f3f6]",
+                    "group/h flex shrink-0 items-center gap-1.5 border-b border-black/[0.07] px-3 transition-colors",
+                    tools
+                      ? "border-r bg-[#fbfbfc] text-[12px] font-semibold text-neutral-600 hover:bg-[#f3f3f6]"
+                      : "bg-white text-[12px] font-medium text-neutral-500 hover:bg-[#f7f8fa] hover:text-neutral-800",
                     col.align === "right" ? "justify-end" : col.align === "center" ? "justify-center" : "justify-start",
                     c === 0 && "sticky z-10"
                   )}
@@ -414,7 +429,7 @@ export function SheetGrid<R>({
                 </button>
               );
             })}
-            <div className="flex-1 border-b border-black/[0.07] bg-[#fbfbfc]" />
+            <div className={cn("flex-1 border-b border-black/[0.07]", tools ? "bg-[#fbfbfc]" : "bg-white")} />
           </div>
 
           {/* rows */}
@@ -446,8 +461,15 @@ export function SheetGrid<R>({
                     }
                   }}
                   className={cn(
-                    "sticky left-0 z-10 flex shrink-0 cursor-default select-none items-center justify-center border-b border-r border-black/[0.07] text-[11px] tabular-nums transition-colors duration-200",
-                    rowOn ? "bg-[#e3eefc] font-semibold text-[#0a6bd6]" : "bg-[#f6f6f8] text-neutral-400"
+                    "sticky left-0 z-10 flex shrink-0 cursor-default select-none items-center justify-center border-b text-[11px] tabular-nums transition-colors duration-200",
+                    tools ? "border-r border-black/[0.07]" : "border-black/[0.045]",
+                    rowOn
+                      ? tools
+                        ? "bg-[#e3eefc] font-semibold text-[#0a6bd6]"
+                        : "bg-[#f3f7fe] font-semibold text-[#0a6bd6]"
+                      : tools
+                        ? "bg-[#f6f6f8] text-neutral-400"
+                        : "bg-white text-neutral-300 group-hover/row:bg-[#f7f8fa]"
                   )}
                   style={{ width: ROWNUM_W }}
                 >
@@ -477,15 +499,16 @@ export function SheetGrid<R>({
                         else startEdit(r, c);
                       }}
                       className={cn(
-                        "relative flex shrink-0 cursor-cell select-none items-center border-b border-r border-black/[0.06] px-3 text-[13px] tabular-nums text-neutral-800 transition-colors duration-150",
+                        "relative flex shrink-0 select-none items-center border-b px-3 text-[13px] tabular-nums text-neutral-800 transition-colors duration-150",
+                        tools ? "cursor-cell border-r border-black/[0.06]" : "cursor-default border-black/[0.045]",
                         col.align === "right" ? "justify-end text-right" : col.align === "center" ? "justify-center" : "justify-start",
-                        sticky ? "sticky z-10 bg-white group-hover/row:bg-[#f8f9fb]" : "z-0 group-hover/row:bg-[#f8f9fb]",
+                        sticky ? "sticky z-10 bg-white group-hover/row:bg-[#f7f8fa]" : "z-0 group-hover/row:bg-[#f7f8fa]",
                         !sticky && col.tint
                       )}
                       style={{
                         width: col.width,
                         left: sticky ? ROWNUM_W : undefined,
-                        scrollMarginTop: LETTER_H + TITLE_H,
+                        scrollMarginTop: letterH + TITLE_H,
                         scrollMarginBottom: TOTAL_H,
                         scrollMarginLeft: sticky ? 0 : stickyW,
                       }}
@@ -496,7 +519,7 @@ export function SheetGrid<R>({
                           <span className="pointer-events-none absolute inset-[3px] rounded-[6px]" style={{ background: fill.color, opacity: fill.opacity }} />
                         ) : null;
                       })()}
-                      {inRange && <span className="pointer-events-none absolute inset-0 bg-[#0a84ff]/[0.08]" />}
+                      {inRange && <span className={cn("pointer-events-none absolute inset-0", tools ? "bg-[#0a84ff]/[0.08]" : "bg-[#0a84ff]/[0.06]")} />}
                       {editing && editing.r === r && editing.c === c ? (
                         <input
                           ref={editInputRef}
@@ -525,14 +548,19 @@ export function SheetGrid<R>({
                       {active && (
                         <motion.span
                           layoutId={`${id}-active-cell`}
-                          className="pointer-events-none absolute -inset-px z-20 rounded-[3px] border-2 border-[#0a84ff] shadow-[0_0_0_3px_rgba(10,132,255,0.15)]"
+                          className={cn(
+                            "pointer-events-none absolute z-20",
+                            tools
+                              ? "-inset-px rounded-[3px] border-2 border-[#0a84ff] shadow-[0_0_0_3px_rgba(10,132,255,0.15)]"
+                              : "inset-[2px] rounded-md border-[1.5px] border-[#0a84ff]/70 shadow-[0_0_0_3px_rgba(10,132,255,0.1)]"
+                          )}
                           transition={{ type: "spring", stiffness: 650, damping: 42, mass: 0.7 }}
                         />
                       )}
                     </div>
                   );
                 })}
-                <div className="flex-1 border-b border-black/[0.06] group-hover/row:bg-[#f8f9fb]" />
+                <div className={cn("flex-1 border-b group-hover/row:bg-[#f7f8fa]", tools ? "border-black/[0.06]" : "border-black/[0.045]")} />
               </motion.div>
             );
           })}
@@ -544,23 +572,30 @@ export function SheetGrid<R>({
           {/* totals */}
           {sorted.length > 0 && columns.some((c) => c.total) && (
             <div className="sticky bottom-0 z-30 flex w-max min-w-full" style={{ height: TOTAL_H }}>
-              <div className="sticky left-0 z-10 flex shrink-0 items-center justify-center border-r border-t border-black/[0.08] bg-[#f6f6f8] text-[13px] text-neutral-400" style={{ width: ROWNUM_W }}>
+              <div
+                className={cn(
+                  "sticky left-0 z-10 flex shrink-0 items-center justify-center border-t border-black/[0.08] text-[13px] text-neutral-400",
+                  tools ? "border-r bg-[#f6f6f8]" : "bg-white"
+                )}
+                style={{ width: ROWNUM_W }}
+              >
                 Σ
               </div>
               {columns.map((col, c) => (
                 <div
                   key={col.key}
                   className={cn(
-                    "flex shrink-0 items-center border-r border-t border-black/[0.08] bg-[#fbfbfc]/95 px-3 text-[13px] font-semibold tabular-nums text-neutral-900 backdrop-blur",
+                    "flex shrink-0 items-center border-t border-black/[0.08] px-3 text-[13px] font-semibold tabular-nums text-neutral-900 backdrop-blur",
+                    tools ? "border-r bg-[#fbfbfc]/95" : "bg-white/95",
                     col.align === "right" ? "justify-end" : col.align === "center" ? "justify-center" : "justify-start",
-                    c === 0 && "sticky z-10 bg-[#fbfbfc]"
+                    c === 0 && cn("sticky z-10", tools ? "bg-[#fbfbfc]" : "bg-white")
                   )}
                   style={{ width: col.width, left: c === 0 ? ROWNUM_W : undefined }}
                 >
                   {c === 0 ? `Total · ${sorted.length} rows` : col.total?.(sorted)}
                 </div>
               ))}
-              <div className="flex-1 border-t border-black/[0.08] bg-[#fbfbfc]/95" />
+              <div className={cn("flex-1 border-t border-black/[0.08]", tools ? "bg-[#fbfbfc]/95" : "bg-white/95")} />
             </div>
           )}
         </div>

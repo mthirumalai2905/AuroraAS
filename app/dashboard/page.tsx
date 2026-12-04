@@ -1,34 +1,27 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { currentUser } from "@clerk/nextjs/server";
 import { Dashboard } from "@/components/dashboard/Dashboard";
-import { SESSION_COOKIE, getStakeholder, resolveClerkStakeholder, type Stakeholder } from "@/lib/auth";
-import { auroraEquity } from "@/lib/data/aurora-equity";
+import { requireDashboardUser } from "@/lib/dashboard-user";
+import { loadEvents, loadRegister } from "@/lib/data/register-db";
+import { AURORA_REGISTER_ID, getRegisterInfo } from "@/lib/data/registers";
 
 export const metadata: Metadata = { title: "Stakeholder dashboard" };
 
-export default async function DashboardPage() {
-  const clerkUser = await currentUser();
-  let user: Stakeholder | null = null;
+type Props = { searchParams: Promise<{ holder?: string | string[] }> };
 
-  if (clerkUser) {
-    const primaryEmail =
-      clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)?.emailAddress ??
-      clerkUser.emailAddresses[0]?.emailAddress ??
-      "";
-    const fullName = [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ") || clerkUser.username;
-    user = resolveClerkStakeholder({
-      email: primaryEmail,
-      fullName,
-      externalId: clerkUser.externalId,
-    });
-  } else {
-    const cookieStore = await cookies();
-    user = getStakeholder(cookieStore.get(SESSION_COOKIE)?.value);
-  }
+export default async function DashboardPage({ searchParams }: Props) {
+  const user = await requireDashboardUser();
+  const info = getRegisterInfo(AURORA_REGISTER_ID)!;
+  const { holder } = await searchParams;
+  const holderId = typeof holder === "string" && holder ? holder : null;
 
-  if (!user) redirect("/login");
-
-  return <Dashboard user={user} capTable={auroraEquity} events={[]} />;
+  return (
+    <Dashboard
+      key={`${info.id}:${holderId ?? ""}`}
+      user={user}
+      registerInfo={info}
+      capTable={await loadRegister(info.id)}
+      events={await loadEvents(info.id)}
+      focusHolderId={holderId}
+    />
+  );
 }

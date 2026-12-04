@@ -10,17 +10,17 @@ const columns = [
     links: [
       { href: "/about", label: "About us" },
       { href: "/about#leadership", label: "Leadership" },
-      { href: "/careers", label: "Careers" },
+      // { href: "/careers", label: "Careers" },
       { href: "/contact", label: "Contact" },
     ],
   },
   {
     title: "Capabilities",
     links: [
-      { href: "/services", label: "What we do" },
+      // { href: "/services", label: "What we do" },
       { href: "/portfolio", label: "Portfolio" },
-      { href: "/sustainability", label: "Sustainability" },
-      { href: "/insights", label: "Insights" },
+      // { href: "/sustainability", label: "Sustainability" },
+      // { href: "/insights", label: "Insights" },
     ],
   },
   {
@@ -29,7 +29,7 @@ const columns = [
       { href: "/investors", label: "Investor relations" },
       { href: "/investors#reports", label: "Reports" },
       { href: "/investors#calendar", label: "Financial calendar" },
-      { href: "/login", label: "Stakeholder portal" },
+      { href: "/sign-in", label: "Stakeholder portal" },
     ],
   },
 ];

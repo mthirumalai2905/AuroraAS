@@ -1,24 +1,38 @@
-import { mkdirSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { applyRegisterWrite, loadRegister } from "@/lib/data/register-db";
+import { applyRegisterWriteOn, invalidateRegisterCache, loadEvents, loadRegister } from "@/lib/data/register-db";
 import type { AuroraEquityRegister } from "@/lib/data/aurora-equity";
 import type { RegisterEvent } from "@/lib/data/register-log";
 import {
   actorCanUseHolder,
+  holderForEmail,
+  normalizeEmail,
   type ForumActor,
   type ForumMessage,
   type ForumOffer,
   type ForumSnapshot,
 } from "@/lib/data/forum";
+import { AURORA_REGISTER_ID, getRegisterInfo } from "@/lib/data/registers";
+import {
+  closedEmail,
+  holderEmail,
+  interestEmail,
+  offerPostedEmail,
+  settledEmail,
+  voteNeededEmail,
+  type ForumEmail,
+} from "@/lib/data/forum-emails";
+import { ensureSchema, getPool, query, queryOne, withTransaction, type Db } from "@/lib/data/pg";
 
 export type { ForumActor, ForumMessage, ForumOffer, ForumSnapshot };
 
-const DB_PATH = path.join(os.homedir(), ".aurora-as", "aurora-forum.sqlite");
-
 export type ForumWriteResult =
-  | { ok: true; forum: ForumSnapshot; register?: AuroraEquityRegister; events?: RegisterEvent[] }
+  | {
+      ok: true;
+      forum: ForumSnapshot;
+      register?: AuroraEquityRegister;
+      events?: RegisterEvent[];
+      /** Notifications to send after the response (see app/api/forum/route.ts). */
+      emails?: ForumEmail[];
+    }
   | { ok: false; error: string };
 
 type OfferRow = {
@@ -51,57 +65,6 @@ type MessageRow = {
   offer_id: string | null;
 };
 
-const globalForForum = globalThis as { __auroraForumDb?: DatabaseSync; __auroraForumDbPath?: string };
-
-function getForumDb() {
-  if (globalForForum.__auroraForumDb && globalForForum.__auroraForumDbPath === DB_PATH) {
-    return globalForForum.__auroraForumDb;
-  }
-  try {
-    globalForForum.__auroraForumDb?.close();
-  } catch {
-    /* previous connection may already be closed */
-  }
-  mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const db = new DatabaseSync(DB_PATH);
-  db.exec("PRAGMA journal_mode = DELETE;");
-  db.exec("PRAGMA foreign_keys = ON;");
-  globalForForum.__auroraForumDbPath = DB_PATH;
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS forum_offers (
-      id TEXT PRIMARY KEY,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      shares INTEGER NOT NULL,
-      seller_email TEXT NOT NULL,
-      seller_name TEXT NOT NULL,
-      seller_holder_id TEXT NOT NULL,
-      seller_holder_name TEXT NOT NULL,
-      seller_vote TEXT NOT NULL,
-      buyer_email TEXT,
-      buyer_name TEXT,
-      buyer_holder_id TEXT,
-      buyer_holder_name TEXT,
-      buyer_vote TEXT NOT NULL,
-      status TEXT NOT NULL,
-      settled_at TEXT,
-      settlement_group_id TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS forum_messages (
-      id TEXT PRIMARY KEY,
-      at TEXT NOT NULL,
-      author_email TEXT NOT NULL,
-      author_name TEXT NOT NULL,
-      kind TEXT NOT NULL,
-      text TEXT NOT NULL,
-      offer_id TEXT
-    );
-  `);
-  globalForForum.__auroraForumDb = db;
-  return db;
-}
-
 function nid(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -132,19 +95,30 @@ function mapOffer(row: OfferRow): ForumOffer {
   };
 }
 
-function loadOffer(db: DatabaseSync, id: string): ForumOffer | null {
-  const row = db.prepare("SELECT * FROM forum_offers WHERE id = ?").get(id) as OfferRow | undefined;
+async function loadOffer(db: Db, registerId: string, id: string, forUpdate = false): Promise<ForumOffer | null> {
+  const sql = forUpdate
+    ? "SELECT * FROM forum_offers WHERE register_id = $1 AND id = $2 FOR UPDATE"
+    : "SELECT * FROM forum_offers WHERE register_id = $1 AND id = $2";
+  const row = await queryOne<OfferRow>(db, sql, [registerId, id]);
   return row ? mapOffer(row) : null;
 }
 
-function loadOffers(db: DatabaseSync): ForumOffer[] {
-  const rows = db.prepare("SELECT * FROM forum_offers ORDER BY created_at ASC").all() as OfferRow[];
+async function loadOffers(db: Db, registerId: string): Promise<ForumOffer[]> {
+  const rows = await query<OfferRow>(
+    db,
+    "SELECT * FROM forum_offers WHERE register_id = $1 ORDER BY created_at ASC",
+    [registerId]
+  );
   return rows.map(mapOffer);
 }
 
-function loadMessages(db: DatabaseSync): ForumMessage[] {
-  const offers = new Map(loadOffers(db).map((o) => [o.id, o]));
-  const rows = db.prepare("SELECT * FROM forum_messages ORDER BY at ASC").all() as MessageRow[];
+async function loadMessages(db: Db, registerId: string): Promise<ForumMessage[]> {
+  const offers = new Map((await loadOffers(db, registerId)).map((o) => [o.id, o]));
+  const rows = await query<MessageRow>(
+    db,
+    "SELECT * FROM forum_messages WHERE register_id = $1 ORDER BY at ASC",
+    [registerId]
+  );
   return rows.map((row) => ({
     id: row.id,
     at: row.at,
@@ -157,17 +131,24 @@ function loadMessages(db: DatabaseSync): ForumMessage[] {
   }));
 }
 
-export function loadForum(): ForumSnapshot {
-  const db = getForumDb();
-  return { messages: loadMessages(db), offers: loadOffers(db) };
+async function loadForumFor(registerId: string): Promise<ForumSnapshot> {
+  if (!getRegisterInfo(registerId)) throw new Error(`Unknown register "${registerId}".`);
+  await ensureSchema();
+  const db = getPool();
+  return { messages: await loadMessages(db, registerId), offers: await loadOffers(db, registerId) };
 }
 
-function canUseHolder(actor: ForumActor, holder: Parameters<typeof actorCanUseHolder>[1]) {
-  return actorCanUseHolder(actor, holder);
+export async function loadForum(registerId: string = AURORA_REGISTER_ID): Promise<ForumSnapshot> {
+  return loadForumFor(registerId);
 }
 
-function insertMessage(
-  db: DatabaseSync,
+function canSellAs(actor: ForumActor, holder: Parameters<typeof actorCanUseHolder>[1]) {
+  return actorCanUseHolder(actor, holder, "sell");
+}
+
+async function insertMessage(
+  db: Db,
+  registerId: string,
   input: {
     authorEmail: string;
     authorName: string;
@@ -176,93 +157,145 @@ function insertMessage(
     offerId?: string | null;
   }
 ) {
-  const id = nid("msg");
-  const at = nowIso();
-  db.prepare(
-    `INSERT INTO forum_messages (id, at, author_email, author_name, kind, text, offer_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, at, input.authorEmail, input.authorName, input.kind, input.text, input.offerId ?? null);
+  await db.query(
+    `INSERT INTO forum_messages (register_id, id, at, author_email, author_name, kind, text, offer_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [registerId, nid("msg"), nowIso(), input.authorEmail, input.authorName, input.kind, input.text, input.offerId ?? null]
+  );
 }
 
-function persistOffer(db: DatabaseSync, offer: ForumOffer) {
-  db.prepare(
+async function persistOffer(db: Db, registerId: string, offer: ForumOffer) {
+  await db.query(
     `UPDATE forum_offers SET
-      updated_at = ?, shares = ?, seller_vote = ?, buyer_email = ?, buyer_name = ?,
-      buyer_holder_id = ?, buyer_holder_name = ?, buyer_vote = ?, status = ?,
-      settled_at = ?, settlement_group_id = ?
-     WHERE id = ?`
-  ).run(
-    offer.updatedAt,
-    offer.shares,
-    offer.sellerVote,
-    offer.buyerEmail,
-    offer.buyerName,
-    offer.buyerHolderId,
-    offer.buyerHolderName,
-    offer.buyerVote,
-    offer.status,
-    offer.settledAt,
-    offer.settlementGroupId,
-    offer.id
+      updated_at = $1, shares = $2, seller_vote = $3, buyer_email = $4, buyer_name = $5,
+      buyer_holder_id = $6, buyer_holder_name = $7, buyer_vote = $8, status = $9,
+      settled_at = $10, settlement_group_id = $11
+     WHERE register_id = $12 AND id = $13`,
+    [
+      offer.updatedAt,
+      offer.shares,
+      offer.sellerVote,
+      offer.buyerEmail,
+      offer.buyerName,
+      offer.buyerHolderId,
+      offer.buyerHolderName,
+      offer.buyerVote,
+      offer.status,
+      offer.settledAt,
+      offer.settlementGroupId,
+      registerId,
+      offer.id,
+    ]
   );
 }
 
 function isParty(actor: ForumActor, email: string | null) {
-  return Boolean(email && email.trim().toLowerCase() === actor.email.trim().toLowerCase());
+  return Boolean(normalizeEmail(email) && normalizeEmail(email) === normalizeEmail(actor.email));
 }
 
-function trySettle(offer: ForumOffer): ForumWriteResult | null {
+async function trySettle(
+  db: Parameters<typeof applyRegisterWriteOn>[0],
+  registerId: string,
+  offer: ForumOffer
+): Promise<ForumWriteResult | null> {
   if (offer.sellerVote !== "yes" || offer.buyerVote !== "yes") return null;
-  if (!offer.buyerHolderId || !offer.buyerHolderName) {
-    return { ok: false, error: "Buyer holder is missing." };
+  if (!normalizeEmail(offer.buyerEmail) || !offer.buyerHolderName) {
+    return { ok: false, error: "Buyer email is missing." };
   }
 
-  const result = applyRegisterWrite(`forum:${offer.sellerEmail}`, {
+  const current = await loadOffer(db, registerId, offer.id, true);
+  if (!current) return { ok: false, error: "Offer not found." };
+  if (current.status === "settled") return { ok: true, forum: await loadForumFor(registerId) };
+
+  const result = await applyRegisterWriteOn(db, registerId, `forum:${offer.sellerEmail}`, {
     action: "transfer-shares",
     source: "forum",
     shares: offer.shares,
     fromId: offer.sellerHolderId,
-    toId: offer.buyerHolderId,
+    toId: offer.buyerHolderId ?? "",
     toName: offer.buyerHolderName,
+    toEmail: offer.buyerEmail,
   });
   if (!result.ok) return result;
 
-  const db = getForumDb();
+  const credited = holderForEmail(result.register, offer.buyerEmail);
   const now = nowIso();
   const next: ForumOffer = {
     ...offer,
+    buyerHolderId: credited?.id ?? offer.buyerHolderId,
+    buyerHolderName: credited?.displayName ?? offer.buyerHolderName,
     status: "settled",
     settledAt: now,
     updatedAt: now,
     settlementGroupId: `forum-${offer.id}`,
   };
-  persistOffer(db, next);
-  insertMessage(db, {
+  await persistOffer(db, registerId, next);
+  await insertMessage(db, registerId, {
     authorEmail: "system",
     authorName: "Forum",
     kind: "system",
-    text: `Settled ${offer.shares.toLocaleString("en-US")} shares: ${offer.sellerHolderName} → ${offer.buyerHolderName}. Credit and debit written to the register.`,
+    text: `Settled ${offer.shares.toLocaleString("en-US")} shares: ${offer.sellerHolderName} → ${next.buyerHolderName} (${offer.buyerEmail}). Stake written on this shareholder register.`,
     offerId: offer.id,
   });
-  return { ok: true, forum: loadForum(), register: result.register, events: result.events };
+  const registerName = getRegisterInfo(registerId)?.name ?? "Register";
+  return {
+    ok: true,
+    forum: { messages: [], offers: [] },
+    register: result.register,
+    events: result.events,
+    emails: [
+      settledEmail({
+        registerName,
+        emails: [
+          offer.sellerEmail,
+          offer.buyerEmail,
+          holderEmail(result.register, offer.sellerHolderId),
+          holderEmail(result.register, next.buyerHolderId),
+        ],
+        shares: offer.shares,
+        sellerHolderName: offer.sellerHolderName,
+        buyerHolderName: next.buyerHolderName ?? "buyer",
+      }),
+    ],
+  };
 }
 
-export function applyForumWrite(actor: ForumActor, body: Record<string, unknown>): ForumWriteResult {
-  const db = getForumDb();
+async function publishedForumResult(registerId: string, result: ForumWriteResult): Promise<ForumWriteResult> {
+  if (!result.ok) return result;
+  invalidateRegisterCache(registerId);
+  return {
+    ...result,
+    forum: await loadForumFor(registerId),
+    register: result.register ? await loadRegister(registerId) : result.register,
+    events: result.events ? await loadEvents(registerId) : result.events,
+  };
+}
+
+export async function applyForumWrite(
+  registerId: string,
+  actor: ForumActor,
+  body: Record<string, unknown>
+): Promise<ForumWriteResult> {
   const action = typeof body.action === "string" ? body.action : "";
   const text = typeof body.text === "string" ? body.text.trim() : "";
-  const register = loadRegister();
 
   try {
+    if (!getRegisterInfo(registerId)) return { ok: false, error: `Unknown register "${registerId}".` };
+    await ensureSchema();
+    const register = await loadRegister(registerId);
+    const registerName = getRegisterInfo(registerId)?.name ?? "Register";
+
+    const inner = await withTransaction(async (db) => {
+
     if (action === "post-chat") {
       if (!text) return { ok: false, error: "Message cannot be empty." };
-      insertMessage(db, {
+      await insertMessage(db, registerId, {
         authorEmail: actor.email,
         authorName: actor.name,
         kind: "chat",
         text,
       });
-      return { ok: true, forum: loadForum() };
+      return { ok: true as const, forum: { messages: [], offers: [] } };
     }
 
     if (action === "post-offer") {
@@ -270,7 +303,7 @@ export function applyForumWrite(actor: ForumActor, body: Record<string, unknown>
       const holderId = typeof body.holderId === "string" ? body.holderId : "";
       const holder = register.shareholders.find((h) => h.id === holderId);
       if (!holder) return { ok: false, error: "Choose the holder you are offering from." };
-      if (!canUseHolder(actor, holder)) return { ok: false, error: "You cannot offer shares for that holder." };
+      if (!canSellAs(actor, holder)) return { ok: false, error: "You cannot offer shares for that holder." };
       if (!Number.isInteger(shares) || shares <= 0) return { ok: false, error: "Share amount must be a positive integer." };
       if (holder.shares < shares) {
         return { ok: false, error: `${holder.displayName} only holds ${holder.shares.toLocaleString("en-US")} shares.` };
@@ -278,60 +311,100 @@ export function applyForumWrite(actor: ForumActor, body: Record<string, unknown>
 
       const now = nowIso();
       const offerId = nid("offer");
-      db.prepare(
+      await db.query(
         `INSERT INTO forum_offers (
-          id, created_at, updated_at, shares, seller_email, seller_name, seller_holder_id, seller_holder_name,
+          register_id, id, created_at, updated_at, shares, seller_email, seller_name, seller_holder_id, seller_holder_name,
           seller_vote, buyer_email, buyer_name, buyer_holder_id, buyer_holder_name, buyer_vote, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, 'pending', 'open')`
-      ).run(offerId, now, now, shares, actor.email, actor.name, holder.id, holder.displayName);
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', NULL, NULL, NULL, NULL, 'pending', 'open')`,
+        [registerId, offerId, now, now, shares, actor.email, actor.name, holder.id, holder.displayName]
+      );
 
-      insertMessage(db, {
+      await insertMessage(db, registerId, {
         authorEmail: actor.email,
         authorName: actor.name,
         kind: "offer",
         text: text || `Offering ${shares.toLocaleString("en-US")} shares from ${holder.displayName}. Anyone interested?`,
         offerId,
       });
-      return { ok: true, forum: loadForum() };
+      return {
+        ok: true as const,
+        forum: { messages: [], offers: [] },
+        emails: [
+          offerPostedEmail({
+            registerName,
+            register,
+            actorEmail: actor.email,
+            actorName: actor.name,
+            sellerHolderEmail: holder.email,
+            sellerHolderName: holder.displayName,
+            shares,
+            note: text,
+          }),
+        ],
+      };
     }
 
     if (action === "interest") {
       const offerId = typeof body.offerId === "string" ? body.offerId : "";
       const holderId = typeof body.holderId === "string" ? body.holderId : "";
-      const offer = loadOffer(db, offerId);
+      const offer = await loadOffer(db, registerId, offerId, true);
       if (!offer) return { ok: false, error: "Offer not found." };
       if (offer.status !== "open") return { ok: false, error: "This offer is no longer open." };
       if (isParty(actor, offer.sellerEmail)) return { ok: false, error: "Seller cannot take their own offer." };
-      const holder = register.shareholders.find((h) => h.id === holderId);
-      if (!holder) return { ok: false, error: "Choose the holder that would receive the shares." };
-      if (!canUseHolder(actor, holder)) return { ok: false, error: "You cannot accept for that holder." };
-      if (holder.id === offer.sellerHolderId) return { ok: false, error: "Buyer and seller cannot be the same holder." };
+      if (normalizeEmail(holderEmail(register, offer.sellerHolderId)) === normalizeEmail(actor.email)) {
+        return { ok: false, error: "You cannot buy a holding that is already tied to your email." };
+      }
 
-      const now = nowIso();
-      persistOffer(db, {
+      const requested = holderId ? register.shareholders.find((h) => h.id === holderId) : undefined;
+      const holder =
+        requested && actorCanUseHolder(actor, requested, "buy")
+          ? requested
+          : holderForEmail(register, actor.email);
+      const buyerHolderName = holder?.displayName ?? actor.name;
+      if (holder && holder.id === offer.sellerHolderId) {
+        return { ok: false, error: "Buyer and seller cannot be the same holder." };
+      }
+
+      await persistOffer(db, registerId, {
         ...offer,
-        updatedAt: now,
+        updatedAt: nowIso(),
         buyerEmail: actor.email,
         buyerName: actor.name,
-        buyerHolderId: holder.id,
-        buyerHolderName: holder.displayName,
+        buyerHolderId: holder?.id ?? null,
+        buyerHolderName,
         buyerVote: "pending",
         status: "matched",
       });
-      insertMessage(db, {
+      await insertMessage(db, registerId, {
         authorEmail: actor.email,
         authorName: actor.name,
         kind: "system",
-        text: `${actor.name} is interested as ${holder.displayName}. Both sides vote yes or no.`,
+        text: holder
+          ? `${actor.name} (${actor.email}) is interested as ${holder.displayName}. Both sides vote yes or no.`
+          : `${actor.name} (${actor.email}) is interested. If both vote yes they will be added to this register with the shares.`,
         offerId,
       });
-      return { ok: true, forum: loadForum() };
+      return {
+        ok: true as const,
+        forum: { messages: [], offers: [] },
+        emails: [
+          interestEmail({
+            registerName,
+            actorEmail: actor.email,
+            actorName: actor.name,
+            buyerHolderName,
+            sellerEmail: offer.sellerEmail,
+            sellerHolderEmail: holderEmail(register, offer.sellerHolderId),
+            shares: offer.shares,
+          }),
+        ],
+      };
     }
 
     if (action === "vote") {
       const offerId = typeof body.offerId === "string" ? body.offerId : "";
       const vote = body.vote === "yes" || body.vote === "no" ? body.vote : "";
-      const offer = loadOffer(db, offerId);
+      const offer = await loadOffer(db, registerId, offerId, true);
       if (!offer) return { ok: false, error: "Offer not found." };
       if (offer.status === "settled" || offer.status === "declined" || offer.status === "cancelled") {
         return { ok: false, error: "This offer is already closed." };
@@ -342,55 +415,106 @@ export function applyForumWrite(actor: ForumActor, body: Record<string, unknown>
       const isBuyer = isParty(actor, offer.buyerEmail);
       if (!isSeller && !isBuyer) return { ok: false, error: "Only the two parties can vote." };
 
-      const now = nowIso();
       const next: ForumOffer = {
         ...offer,
-        updatedAt: now,
+        updatedAt: nowIso(),
         sellerVote: isSeller ? vote : offer.sellerVote,
         buyerVote: isBuyer ? vote : offer.buyerVote,
       };
 
       if (next.sellerVote === "no" || next.buyerVote === "no") {
         next.status = "declined";
-        persistOffer(db, next);
-        insertMessage(db, {
+        await persistOffer(db, registerId, next);
+        await insertMessage(db, registerId, {
           authorEmail: "system",
           authorName: "Forum",
           kind: "system",
           text: `${actor.name} voted no. Offer declined. No register change.`,
           offerId,
         });
-        return { ok: true, forum: loadForum() };
+        return {
+          ok: true as const,
+          forum: { messages: [], offers: [] },
+          emails: [
+            closedEmail({
+              registerName,
+              actorEmail: actor.email,
+              actorName: actor.name,
+              otherPartyEmail: isSeller ? offer.buyerEmail : offer.sellerEmail,
+              otherHolderEmail: holderEmail(register, isSeller ? offer.buyerHolderId : offer.sellerHolderId),
+              shares: offer.shares,
+              outcome: "declined",
+            }),
+          ],
+        };
       }
 
-      persistOffer(db, next);
+      await persistOffer(db, registerId, next);
       if (next.sellerVote === "yes" && next.buyerVote === "yes") {
-        const settled = trySettle(next);
+        const settled = await trySettle(db, registerId, next);
+        if (settled && !settled.ok) throw new Error(settled.error);
         if (settled) return settled;
       }
-      return { ok: true, forum: loadForum() };
+      const waitingOnOther = vote === "yes" && (isSeller ? next.buyerVote : next.sellerVote) === "pending";
+      return {
+        ok: true as const,
+        forum: { messages: [], offers: [] },
+        emails: waitingOnOther
+          ? [
+              voteNeededEmail({
+                registerName,
+                actorEmail: actor.email,
+                actorName: actor.name,
+                otherPartyEmail: isSeller ? offer.buyerEmail : offer.sellerEmail,
+                otherHolderEmail: holderEmail(register, isSeller ? offer.buyerHolderId : offer.sellerHolderId),
+                shares: offer.shares,
+                sellerHolderName: offer.sellerHolderName,
+                buyerHolderName: offer.buyerHolderName ?? "buyer",
+              }),
+            ]
+          : [],
+      };
     }
 
     if (action === "cancel") {
       const offerId = typeof body.offerId === "string" ? body.offerId : "";
-      const offer = loadOffer(db, offerId);
+      const offer = await loadOffer(db, registerId, offerId, true);
       if (!offer) return { ok: false, error: "Offer not found." };
       if (!isParty(actor, offer.sellerEmail) && !actor.canWrite) {
         return { ok: false, error: "Only the seller can cancel." };
       }
       if (offer.status === "settled") return { ok: false, error: "A settled offer cannot be cancelled." };
-      persistOffer(db, { ...offer, status: "cancelled", updatedAt: nowIso() });
-      insertMessage(db, {
+      await persistOffer(db, registerId, { ...offer, status: "cancelled", updatedAt: nowIso() });
+      await insertMessage(db, registerId, {
         authorEmail: "system",
         authorName: "Forum",
         kind: "system",
         text: `Offer cancelled by ${actor.name}.`,
         offerId,
       });
-      return { ok: true, forum: loadForum() };
+      return {
+        ok: true as const,
+        forum: { messages: [], offers: [] },
+        emails: offer.buyerEmail
+          ? [
+              closedEmail({
+                registerName,
+                actorEmail: actor.email,
+                actorName: actor.name,
+                otherPartyEmail: offer.buyerEmail,
+                otherHolderEmail: holderEmail(register, offer.buyerHolderId),
+                shares: offer.shares,
+                outcome: "cancelled",
+              }),
+            ]
+          : [],
+      };
     }
 
     return { ok: false, error: "Unsupported forum action." };
+    });
+
+    return publishedForumResult(registerId, inner);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Forum write failed." };
   }

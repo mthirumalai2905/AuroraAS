@@ -1,28 +1,19 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { currentUser } from "@clerk/nextjs/server";
-import { SESSION_COOKIE, getStakeholder, resolveClerkStakeholder } from "@/lib/auth";
 import { loadEvents, loadRegister } from "@/lib/data/register-db";
+import { resolveRegisterId } from "@/lib/data/registers";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
   const clerkUser = await currentUser();
-  let allowed = false;
-  if (clerkUser) {
-    const primaryEmail =
-      clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)?.emailAddress ??
-      clerkUser.emailAddresses[0]?.emailAddress ??
-      "";
-    allowed = Boolean(resolveClerkStakeholder({ email: primaryEmail }).email);
-  } else {
-    const cookieStore = await cookies();
-    allowed = Boolean(getStakeholder(cookieStore.get(SESSION_COOKIE)?.value));
-  }
-  if (!allowed) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  if (!clerkUser) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+
+  const registerId = resolveRegisterId(new URL(request.url).searchParams.get("register"));
+  if (!registerId) return NextResponse.json({ error: "Unknown register." }, { status: 404 });
 
   return NextResponse.json({
-    register: loadRegister(),
-    events: loadEvents(),
+    register: await loadRegister(registerId),
+    events: await loadEvents(registerId),
   });
 }

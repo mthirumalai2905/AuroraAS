@@ -1,4 +1,6 @@
-import { SHARES_OUTSTANDING, TRANSFER_COLUMNS, type Shareholder } from "@/lib/data/aurora-equity";
+import { TRANSFER_COLUMNS, type Shareholder } from "@/lib/data/aurora-equity";
+
+const outstandingOf = (rows?: Shareholder[]) => rows?.reduce((s, h) => s + h.shares, 0) ?? 0;
 import type { CompanyMatrixRow, OwnershipBand } from "@/lib/data/company-matrix";
 import { buildPersonTradeSummary, type LedgerTransaction } from "@/lib/data/ledger";
 import type { RegisterEvent } from "@/lib/data/register-log";
@@ -69,7 +71,7 @@ export function shareholderColumns(options?: {
       editable: false,
       value: (h) => h.pct,
       render: (h) => <span className="font-semibold text-neutral-900">{h.stakeText}</span>,
-      formula: (_, n, L) => `=${L("num_shares")}${n} / ${SHARES_OUTSTANDING}`,
+      formula: (_, n, L) => `=${L("num_shares")}${n} / ${outstandingOf(options?.allShareholders)}`,
       total: (rows) => fmt.pct(rows.reduce((s, h) => s + h.pct, 0)),
     },
     {
@@ -462,7 +464,7 @@ export function companyHoldingsColumns(options?: {
       tint: "bg-[#5e5ce6]/[0.04]",
       value: (h) => h.pct,
       render: (h) => <span className="font-semibold text-neutral-900">{h.stakeText}</span>,
-      formula: (_, n, L) => `=${L("num_shares")}${n} / ${SHARES_OUTSTANDING}`,
+      formula: (_, n, L) => `=${L("num_shares")}${n} / ${outstandingOf(options?.allShareholders)}`,
       total: (rows) => fmt.pct(rows.reduce((s, h) => s + h.pct, 0)),
     },
     {
@@ -587,7 +589,7 @@ export function companyHoldingsColumns(options?: {
   ];
 }
 
-export function companyMatrixColumns(): Column<CompanyMatrixRow>[] {
+export function companyMatrixColumns(registerName = "Aurora Equity"): Column<CompanyMatrixRow>[] {
   return [
     {
       key: "name",
@@ -600,7 +602,7 @@ export function companyMatrixColumns(): Column<CompanyMatrixRow>[] {
     },
     {
       key: "stake",
-      title: "Stake in Aurora Equity",
+      title: `Stake in ${registerName}`,
       width: 170,
       kind: "pct",
       align: "right",

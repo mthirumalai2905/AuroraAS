@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { currentUser } from "@clerk/nextjs/server";
 import { canWriteDashboard } from "@/lib/auth";
 import { applyRegisterWrite } from "@/lib/data/register-db";
+import { resolveRegisterId } from "@/lib/data/registers";
 
 export const runtime = "nodejs";
 
@@ -27,7 +28,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
   }
 
-  const result = applyRegisterWrite(primaryEmail ?? "", body as Record<string, unknown>);
+  const registerId = resolveRegisterId((body as { register?: string }).register);
+  if (!registerId) return NextResponse.json({ error: "Unknown register." }, { status: 404 });
+
+  const result = await applyRegisterWrite(registerId, primaryEmail ?? "", body as Record<string, unknown>);
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 400 });
   }

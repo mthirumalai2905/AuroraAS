@@ -26,7 +26,7 @@ export function ClosingCTA() {
             </p>
             <div className="mt-9 flex flex-wrap justify-center gap-3">
               <Button href="/contact" variant="light">Talk to us</Button>
-              <Button href="/login" variant="glass">Stakeholder login</Button>
+              <Button href="/sign-in" variant="glass">Stakeholder login</Button>
             </div>
           </Reveal>
         </div>

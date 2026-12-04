@@ -12,7 +12,7 @@ import {
   Sparkles,
   UserPlus,
 } from "lucide-react";
-import { SHARES_OUTSTANDING, type AuroraEquityRegister, type Shareholder, type ShareholderKind } from "@/lib/data/aurora-equity";
+import { type AuroraEquityRegister, type Shareholder, type ShareholderKind } from "@/lib/data/aurora-equity";
 import { fmt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -87,6 +87,7 @@ type Props = {
   onOpen: () => void;
   onClose: () => void;
   register: AuroraEquityRegister;
+  registerId: string;
   canWrite: boolean;
   userEmail: string;
   onExecuteAction: (action: StagedAction) => Promise<{ ok: boolean; error?: string }>;
@@ -316,6 +317,7 @@ export function RegistrarChatDrawer({
   onOpen,
   onClose,
   register,
+  registerId,
   canWrite,
   onExecuteAction,
   onRevertAction,
@@ -448,7 +450,7 @@ export function RegistrarChatDrawer({
       action.kind === "transfer"
         ? `Executed transfer of ${fmt.int(action.shares)} shares from ${action.fromName} (${fmt.int(action.fromBefore)} → ${fmt.int(action.fromAfter)}) to ${action.toName} (${fmt.int(action.toBefore)} → ${fmt.int(action.toAfter)}).`
         : action.kind === "add_holder"
-          ? `Added ${action.name} with ${fmt.int(action.shares)} shares (${((action.shares / SHARES_OUTSTANDING) * 100).toFixed(2)}%) to the register.`
+          ? `Added ${action.name} with ${fmt.int(action.shares)} shares (${((action.shares / register.sharesOutstanding) * 100).toFixed(2)}%) to the register.`
           : `Updated ${action.fieldLabel} for ${action.holderName} from "${action.beforeValue}" to "${action.afterValue}".`;
 
     setMessages((prev) => [
@@ -541,6 +543,7 @@ export function RegistrarChatDrawer({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          register: registerId,
           prompt: trimmed,
           history,
           shareholders: register.shareholders.map((h) => ({
@@ -567,7 +570,7 @@ export function RegistrarChatDrawer({
 
         if (intent && intent.type === "transfer" && intent.fromQuery && intent.toQuery && Number(intent.shares) > 0) {
           const synthetic = `Transfer ${Math.round(Number(intent.shares))} shares from "${intent.fromQuery}" to "${intent.toQuery}"`;
-          const staged = buildAssistantResponse(synthetic, register.shareholders, canWrite);
+          const staged = buildAssistantResponse(synthetic, register.shareholders, canWrite, register.name);
           if (aiReply && staged.stagedAction) {
             staged.text = aiReply;
           }
@@ -631,7 +634,7 @@ export function RegistrarChatDrawer({
 
         if (intent && intent.type === "update_field" && intent.targetQuery && intent.field && intent.value !== undefined) {
           const synthetic = `Set ${intent.field} of "${intent.targetQuery}" to ${intent.value}`;
-          const staged = buildAssistantResponse(synthetic, register.shareholders, canWrite);
+          const staged = buildAssistantResponse(synthetic, register.shareholders, canWrite, register.name);
           if (aiReply && staged.stagedAction) {
             staged.text = aiReply;
           }
@@ -658,7 +661,7 @@ export function RegistrarChatDrawer({
       // Fall back to deterministic parser if network/API fails
     }
 
-    const reply = buildAssistantResponse(trimmed, register.shareholders, canWrite);
+    const reply = buildAssistantResponse(trimmed, register.shareholders, canWrite, register.name);
     setMessages((prev) => [...prev, reply]);
     setThinking(false);
   }
@@ -763,6 +766,7 @@ export function RegistrarChatDrawer({
                               onConfirm={() => confirmAction(m.stagedAction!)}
                               onCancel={() => cancelAction(m.stagedAction!)}
                               onRevert={() => revertAction(m.stagedAction!)}
+                              outstanding={register.sharesOutstanding}
                             />
                           </div>
                         )}
@@ -833,9 +837,11 @@ function StagedActionCard({
   onConfirm,
   onCancel,
   onRevert,
+  outstanding,
 }: {
   action: StagedAction;
   busy: boolean;
+  outstanding: number;
   onConfirm: () => void;
   onCancel: () => void;
   onRevert: () => void;
@@ -901,7 +907,7 @@ function StagedActionCard({
             <div className="flex items-center justify-between bg-white/[0.06] px-3 py-2">
               <span className="text-[11.5px] text-white/50">Shares to transfer</span>
               <span className="font-mono text-[14px] font-bold text-white">
-                {fmt.int(action.shares)} sh ({((action.shares / SHARES_OUTSTANDING) * 100).toFixed(4)}%)
+                {fmt.int(action.shares)} sh ({((action.shares / outstanding) * 100).toFixed(4)}%)
               </span>
             </div>
 
@@ -913,9 +919,9 @@ function StagedActionCard({
                     From (Debit −{fmt.int(action.shares)})
                   </span>
                   <span className="text-[11px] text-white/50">
-                    {((action.fromBefore / SHARES_OUTSTANDING) * 100).toFixed(2)}% →{" "}
+                    {((action.fromBefore / outstanding) * 100).toFixed(2)}% →{" "}
                     <strong className="text-white">
-                      {((action.fromAfter / SHARES_OUTSTANDING) * 100).toFixed(2)}%
+                      {((action.fromAfter / outstanding) * 100).toFixed(2)}%
                     </strong>
                   </span>
                 </div>
@@ -934,9 +940,9 @@ function StagedActionCard({
                     To (Credit +{fmt.int(action.shares)})
                   </span>
                   <span className="text-[11px] text-white/50">
-                    {((action.toBefore / SHARES_OUTSTANDING) * 100).toFixed(2)}% →{" "}
+                    {((action.toBefore / outstanding) * 100).toFixed(2)}% →{" "}
                     <strong className="text-white">
-                      {((action.toAfter / SHARES_OUTSTANDING) * 100).toFixed(2)}%
+                      {((action.toAfter / outstanding) * 100).toFixed(2)}%
                     </strong>
                   </span>
                 </div>
@@ -983,7 +989,7 @@ function StagedActionCard({
               <div>
                 <dt className="text-white/50">Shares allocated</dt>
                 <dd className="font-mono font-semibold text-white">
-                  {fmt.int(action.shares)} ({((action.shares / SHARES_OUTSTANDING) * 100).toFixed(2)}%)
+                  {fmt.int(action.shares)} ({((action.shares / outstanding) * 100).toFixed(2)}%)
                 </dd>
               </div>
               <div>
@@ -1062,7 +1068,8 @@ function StagedActionCard({
 function buildAssistantResponse(
   prompt: string,
   holders: Shareholder[],
-  canWrite: boolean
+  canWrite: boolean,
+  registerName: string
 ): ChatMessage {
   const id = `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const timestamp = nowTime();
@@ -1394,7 +1401,7 @@ function buildAssistantResponse(
       sender: "assistant",
       timestamp,
       text:
-        `Top ${n} shareholders in Aurora Equity AS:\n` +
+        `Top ${n} shareholders in ${registerName}:\n` +
         top.map((h) => `${h.rank}. ${h.displayName} — ${fmt.int(h.shares)} sh (${h.stakeText})`).join("\n"),
     };
   }
@@ -1435,6 +1442,6 @@ function buildAssistantResponse(
     sender: "assistant",
     timestamp,
     text:
-      'I can help you safely inspect or update the Aurora Equity AS shareholder register. Try:\n• "Take 25,000 shares from SEMANTIC AS and give to EBOOT AS"\n• "Add entry SYNX TOOLS AS with 50,000 shares, org nr 928114502, email thiru@synx.tools, city OSLO"\n• "Set email of EBOOT AS to post@eboot.no"\n• "Show top 5 shareholders"',
+      `I can help you safely inspect or update the ${registerName} shareholder register. Try:\n• "Take 25,000 shares from ${holders[0]?.displayName ?? "HOLDER A"} and give to ${holders[1]?.displayName ?? "HOLDER B"}"\n• "Add entry SYNX TOOLS AS with 50,000 shares, org nr 928114502, email thiru@synx.tools, city OSLO"\n• "Set email of ${holders[1]?.displayName ?? "HOLDER B"} to post@example.com"\n• "Show top 5 shareholders"`,
   };
 }

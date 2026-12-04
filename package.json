@@ -3,23 +3,31 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start"
+    "dev": "next dev -p 3001",
+    "build": "next build --webpack",
+    "start": "next start -p 3001",
+    "db:tunnel": "ssh -o BatchMode=yes -N -L 5432:127.0.0.1:5432 morph@187.126.114.68",
+    "db:check": "npx --yes tsx scripts/integrity-check.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.9.22",
+    "@neon/config": "^1.14.17",
+    "@neon/env": "^2.1.20",
     "clsx": "^2.1.1",
     "lenis": "^1.3.27",
     "lucide-react": "^1.63.0",
     "motion": "^14.7.1",
-    "next": "^16.4.3",
+    "next": "^16.5.0",
+    "nodemailer": "^10.6.3",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
     "@types/node": "^26.6.5",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "tailwindcss": "^4.3.3",

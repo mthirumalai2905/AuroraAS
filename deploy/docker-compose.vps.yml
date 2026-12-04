@@ -1,0 +1,35 @@
+# Postgres for Aurora on the VPS.
+# - Bound to 127.0.0.1 only: never reachable from the internet, only from the Node app on the same box.
+# - Password comes from deploy/.env.db (not committed, chmod 600).
+# - Data lives in a named volume, so it survives container restarts and upgrades.
+# Run from /opt/aurora/app:  docker compose -f deploy/docker-compose.vps.yml --env-file deploy/.env.db up -d
+services:
+  postgres:
+    image: postgres:16
+    container_name: aurora-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aurora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.db}
+      POSTGRES_DB: aurora
+    command:
+      # Log every data-changing statement and every connection, for the audit trail.
+      - postgres
+      - -c
+      - log_statement=mod
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - aurora_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aurora -d aurora"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  aurora_pg:
