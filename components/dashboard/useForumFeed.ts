@@ -9,7 +9,7 @@ const POLL_MS = 5000;
  * Polls one register's forum and tracks what this user has already seen.
  * "Seen" is stored per register + user in localStorage as the timestamp of the newest message read.
  */
-export function useForumFeed(registerId: string, userEmail: string) {
+export function useForumFeed(registerId: string, userEmail: string, enabled = true) {
   const [forum, setForum] = useState<ForumSnapshot>({ messages: [], offers: [] });
   const [loaded, setLoaded] = useState(false);
   const [seenAt, setSeenAt] = useState<string | null>(null);
@@ -17,6 +17,7 @@ export function useForumFeed(registerId: string, userEmail: string) {
   const me = userEmail.trim().toLowerCase();
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     const pull = () => {
       fetch(`/api/forum?register=${encodeURIComponent(registerId)}`)
@@ -36,7 +37,7 @@ export function useForumFeed(registerId: string, userEmail: string) {
       cancelled = true;
       window.clearInterval(t);
     };
-  }, [registerId]);
+  }, [registerId, enabled]);
 
   // First visit on this register: everything already on the board counts as seen.
   useEffect(() => {

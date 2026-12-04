@@ -137,11 +137,17 @@ export function RegisterSwitcher({ current, subtitle, holders, currentHolderId }
                 </SectionLabel>
               )}
               {holderList.map((h) => {
-                const active = h.id === currentHolderId;
+                const active = h.kind === "company" ? h.id === current.id : h.id === currentHolderId;
+                const href =
+                  h.kind === "company"
+                    ? h.name.toUpperCase().includes("AURORA EQUITY")
+                      ? "/dashboard"
+                      : `/dashboard/${encodeURIComponent(h.id)}`
+                    : `${current.href}?holder=${encodeURIComponent(h.id)}`;
                 return (
                   <Link
                     key={h.id}
-                    href={`${current.href}?holder=${encodeURIComponent(h.id)}`}
+                    href={href}
                     onClick={close}
                     className={cn(
                       "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors",

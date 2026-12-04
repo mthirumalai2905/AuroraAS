@@ -60,12 +60,21 @@ type Props = {
   events: RegisterEvent[];
   /** When set, the dashboard opens focused on this one shareholder. */
   focusHolderId?: string | null;
+  /** Sample / dummy books: no Neon writes, no forum mail. */
+  displayOnly?: boolean;
 };
 
-export function Dashboard({ user, registerInfo, capTable, events, focusHolderId = null }: Props) {
+export function Dashboard({
+  user,
+  registerInfo,
+  capTable,
+  events,
+  focusHolderId = null,
+  displayOnly = false,
+}: Props) {
   const router = useRouter();
   const { signOut } = useClerk();
-  const canWrite = Boolean(user.canWrite && canWriteDashboard(user.email));
+  const canWrite = Boolean(!displayOnly && user.canWrite && canWriteDashboard(user.email));
   const [sheet, setSheet] = useState<SheetId>(focusHolderId ? "ledger" : "register");
   const [direction, setDirection] = useState(1);
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
@@ -83,12 +92,13 @@ export function Dashboard({ user, registerInfo, capTable, events, focusHolderId 
   const [forumOpen, setForumOpen] = useState(false);
   // Links in notification e-mails end in ?forum=open: open the forum panel straight away.
   useEffect(() => {
+    if (displayOnly) return;
     const url = new URL(window.location.href);
     if (url.searchParams.get("forum") !== "open") return;
     setForumOpen(true);
     url.searchParams.delete("forum");
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-  }, []);
+  }, [displayOnly]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [spreadsheetMode, setSpreadsheetMode] = useState(false);
 
@@ -107,7 +117,7 @@ export function Dashboard({ user, registerInfo, capTable, events, focusHolderId 
   useEffect(() => {
     window.localStorage.setItem("aurora-dashboard-view", JSON.stringify({ density, spreadsheetMode }));
   }, [density, spreadsheetMode]);
-  const forumFeed = useForumFeed(registerInfo.id, user.email);
+  const forumFeed = useForumFeed(registerInfo.id, user.email, !displayOnly);
   const openForumOffers = forumFeed.forum.offers.filter((o) => o.status === "open" || o.status === "matched").length;
   const { markSeen: markForumSeen } = forumFeed;
   // While the forum panel is open, everything arriving counts as read.
@@ -272,6 +282,22 @@ export function Dashboard({ user, registerInfo, capTable, events, focusHolderId 
       if (found) setHolderDrawer(found);
     },
     [liveCapTable.shareholders]
+  );
+
+  const openShareholder = useCallback(
+    (h: Shareholder) => {
+      if (h.kind === "company") {
+        if (h.name.toUpperCase().includes("AURORA EQUITY")) {
+          if (registerInfo.id !== "aurora-equity") router.push("/dashboard");
+          else setHolderDrawer(h);
+          return;
+        }
+        if (h.id !== registerInfo.id) router.push(`/dashboard/${encodeURIComponent(h.id)}`);
+        return;
+      }
+      setHolderDrawer(h);
+    },
+    [registerInfo.id, router]
   );
 
   const companyRows = useMemo(() => {
@@ -553,7 +579,11 @@ export function Dashboard({ user, registerInfo, capTable, events, focusHolderId 
         </Link>
         <RegisterSwitcher
           current={registerInfo}
-          subtitle={`${user.entity} · as of ${fmt.date(capTable.asOf)}`}
+          subtitle={
+            displayOnly
+              ? `Sample register · as of ${fmt.date(capTable.asOf)}`
+              : `${user.entity} · as of ${fmt.date(capTable.asOf)}`
+          }
           holders={liveCapTable.shareholders}
           currentHolderId={focusHolder?.id ?? null}
         />
@@ -589,32 +619,36 @@ export function Dashboard({ user, registerInfo, capTable, events, focusHolderId 
               <span className="hidden lg:inline">Write entry</span>
             </button>
           )}
-          <button
-            onClick={() => setForumOpen(true)}
-            title="Open the shareholder forum"
-            className={cn(
-              "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97] xl:px-3",
-              forumOpen
-                ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]"
-                : "border-black/[0.08] bg-white text-neutral-800 hover:bg-neutral-50"
-            )}
-          >
-            <MessagesSquare className="h-4 w-4 text-[#0a84ff]" />
-            <span className="hidden lg:inline">Forum</span>
-            {openForumOffers > 0 && (
-              <span className="rounded-full bg-[#0a84ff]/12 px-1.5 text-[11px] tabular-nums text-[#0a6bd6]" title="Open offers">
-                {openForumOffers}
-              </span>
-            )}
-          </button>
-          <ForumNotifications
-            notifications={forumFeed.notifications}
-            unreadCount={forumFeed.unreadCount}
-            seenAt={forumFeed.seenAt}
-            userEmail={user.email}
-            onOpenForum={() => setForumOpen(true)}
-            onMarkSeen={forumFeed.markSeen}
-          />
+          {!displayOnly && (
+            <>
+              <button
+                onClick={() => setForumOpen(true)}
+                title="Open the shareholder forum"
+                className={cn(
+                  "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97] xl:px-3",
+                  forumOpen
+                    ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]"
+                    : "border-black/[0.08] bg-white text-neutral-800 hover:bg-neutral-50"
+                )}
+              >
+                <MessagesSquare className="h-4 w-4 text-[#0a84ff]" />
+                <span className="hidden lg:inline">Forum</span>
+                {openForumOffers > 0 && (
+                  <span className="rounded-full bg-[#0a84ff]/12 px-1.5 text-[11px] tabular-nums text-[#0a6bd6]" title="Open offers">
+                    {openForumOffers}
+                  </span>
+                )}
+              </button>
+              <ForumNotifications
+                notifications={forumFeed.notifications}
+                unreadCount={forumFeed.unreadCount}
+                seenAt={forumFeed.seenAt}
+                userEmail={user.email}
+                onOpenForum={() => setForumOpen(true)}
+                onMarkSeen={forumFeed.markSeen}
+              />
+            </>
+          )}
           <button
             onClick={() => setChatOpen((o) => !o)}
             title="Open Registrar Copilot (Ctrl+J)"
@@ -901,7 +935,7 @@ export function Dashboard({ user, registerInfo, capTable, events, focusHolderId 
                     rows={holdersRows}
                     columns={sCols}
                     getRowId={(h) => h.id}
-                    onOpenRow={setHolderDrawer}
+                    onOpenRow={openShareholder}
                     onWriteCell={canWrite ? handleWriteShareholderCell : undefined}
                     emptyMessage="No shareholders match your search."
                     {...gridProps}
@@ -936,7 +970,7 @@ export function Dashboard({ user, registerInfo, capTable, events, focusHolderId 
                     rows={companyRows}
                     columns={cCols}
                     getRowId={(h) => h.id}
-                    onOpenRow={setHolderDrawer}
+                    onOpenRow={openShareholder}
                     emptyMessage="No registered companies match your search."
                     {...gridProps}
                     canWrite={false}
@@ -950,7 +984,7 @@ export function Dashboard({ user, registerInfo, capTable, events, focusHolderId 
                     getRowId={(h) => h.id}
                     onOpenRow={(row) => {
                       const found = liveCapTable.shareholders.find((h) => h.id === row.id);
-                      if (found) setHolderDrawer(found);
+                      if (found) openShareholder(found);
                     }}
                     emptyMessage="No registered companies match your search."
                     {...gridProps}

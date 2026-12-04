@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { Dashboard } from "@/components/dashboard/Dashboard";
 import { requireDashboardUser } from "@/lib/dashboard-user";
-import { loadEvents, loadRegister } from "@/lib/data/register-db";
-import { AURORA_REGISTER_ID, getRegisterInfo } from "@/lib/data/registers";
+import { resolveSampleBook, sampleCapTable } from "@/lib/data/resolve-sample-book";
+import { AURORA_REGISTER_ID } from "@/lib/data/registers";
 
 type Props = {
   params: Promise<{ company: string }>;
@@ -12,7 +12,7 @@ type Props = {
 
 export async function generateMetadata({ params }: Pick<Props, "params">): Promise<Metadata> {
   const { company } = await params;
-  const info = getRegisterInfo(company);
+  const info = await resolveSampleBook(company);
   return { title: info ? `${info.name} · Shareholder register` : "Shareholder register" };
 }
 
@@ -23,7 +23,8 @@ export default async function CompanyDashboardPage({ params, searchParams }: Pro
   if (company === AURORA_REGISTER_ID) {
     redirect(holderId ? `/dashboard?holder=${encodeURIComponent(holderId)}` : "/dashboard");
   }
-  const info = getRegisterInfo(company);
+
+  const info = await resolveSampleBook(company);
   if (!info) notFound();
 
   const user = await requireDashboardUser();
@@ -33,9 +34,10 @@ export default async function CompanyDashboardPage({ params, searchParams }: Pro
       key={`${info.id}:${holderId ?? ""}`}
       user={user}
       registerInfo={info}
-      capTable={await loadRegister(info.id)}
-      events={await loadEvents(info.id)}
+      capTable={sampleCapTable(info)}
+      events={[]}
       focusHolderId={holderId}
+      displayOnly
     />
   );
 }

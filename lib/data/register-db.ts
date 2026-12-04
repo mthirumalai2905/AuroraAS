@@ -17,7 +17,6 @@ import {
   type RegisterEventSource,
 } from "@/lib/data/register-log";
 import { AURORA_REGISTER_ID, getRegisterInfo } from "@/lib/data/registers";
-import { generatePortfolioShareholders } from "@/lib/data/portfolio-registers";
 import { ensureSchema, getPool, lockRegister, query, queryOne, type Db } from "@/lib/data/pg";
 import { testInboxList } from "@/lib/data/test-inboxes";
 
@@ -412,18 +411,9 @@ async function seedIfEmpty(db: Db, registerId: string) {
     [registerId]
   );
   if ((countRow?.n ?? 0) > 0) return;
+  if (registerId !== AURORA_REGISTER_ID) return;
 
   const now = new Date().toISOString();
-  if (registerId !== AURORA_REGISTER_ID) {
-    await persistRegister(
-      db,
-      registerId,
-      composeRegister(generatePortfolioShareholders(registerId), metaFor(registerId)),
-      "system",
-      now
-    );
-    return;
-  }
 
   const seeded = composeRegister(auroraEquity.shareholders, auroraEquity);
   await persistRegister(db, registerId, seeded, "system", now);
