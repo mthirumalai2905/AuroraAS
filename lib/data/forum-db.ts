@@ -200,12 +200,12 @@ async function trySettle(
 ): Promise<ForumWriteResult | null> {
   if (offer.sellerVote !== "yes" || offer.buyerVote !== "yes") return null;
   if (!normalizeEmail(offer.buyerEmail) || !offer.buyerHolderName) {
-    return { ok: false, error: "Buyer email is missing." };
+    return { ok: false as const, error: "Buyer email is missing." };
   }
 
   const current = await loadOffer(db, registerId, offer.id, true);
-  if (!current) return { ok: false, error: "Offer not found." };
-  if (current.status === "settled") return { ok: true, forum: await loadForumFor(registerId) };
+  if (!current) return { ok: false as const, error: "Offer not found." };
+  if (current.status === "settled") return { ok: true as const, forum: await loadForumFor(registerId) };
 
   const result = await applyRegisterWriteOn(db, registerId, `forum:${offer.sellerEmail}`, {
     action: "transfer-shares",
@@ -216,7 +216,7 @@ async function trySettle(
     toName: offer.buyerHolderName,
     toEmail: offer.buyerEmail,
   });
-  if (!result.ok) return result;
+  if (!result.ok) return { ok: false as const, error: result.error };
 
   const credited = holderForEmail(result.register, offer.buyerEmail);
   const now = nowIso();
@@ -239,7 +239,7 @@ async function trySettle(
   });
   const registerName = getRegisterInfo(registerId)?.name ?? "Register";
   return {
-    ok: true,
+    ok: true as const,
     forum: { messages: [], offers: [] },
     register: result.register,
     events: result.events,
@@ -285,7 +285,7 @@ export async function applyForumWrite(
     const register = await loadRegister(registerId);
     const registerName = getRegisterInfo(registerId)?.name ?? "Register";
 
-    const inner = await withTransaction(async (db) => {
+    const inner = await withTransaction(async (db): Promise<ForumWriteResult> => {
 
     if (action === "post-chat") {
       if (!text) return { ok: false, error: "Message cannot be empty." };
