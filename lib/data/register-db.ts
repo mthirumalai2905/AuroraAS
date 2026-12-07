@@ -38,6 +38,7 @@ type HolderRow = {
   city: string;
   country: string;
   email: string;
+  activity: boolean;
   shares: number;
   opening_shares: number | null;
   stake_text: string;
@@ -67,7 +68,18 @@ type EventRow = {
 
 const FIELD_ALIASES: Record<
   string,
-  "name" | "firstName" | "investorId" | "address" | "address2" | "postalCode" | "city" | "country" | "email" | "shares" | "openingShares"
+  | "name"
+  | "firstName"
+  | "investorId"
+  | "address"
+  | "address2"
+  | "postalCode"
+  | "city"
+  | "country"
+  | "email"
+  | "activity"
+  | "shares"
+  | "openingShares"
 > = {
   name: "name",
   first_name: "firstName",
@@ -82,6 +94,7 @@ const FIELD_ALIASES: Record<
   city: "city",
   country: "country",
   email: "email",
+  activity: "activity",
   num_shares: "shares",
   shares: "shares",
   opening_shares: "openingShares",
@@ -128,6 +141,7 @@ function rowToHolder(row: HolderRow): Shareholder {
     city: row.city,
     country: row.country,
     email: row.email,
+    activity: Boolean(row.activity),
     shares: row.shares,
     openingShares: row.opening_shares,
     stakeText: row.stake_text,
@@ -162,10 +176,10 @@ async function insertHolder(db: Db, registerId: string, holder: Shareholder, now
   await db.query(
     `INSERT INTO shareholders (
       register_id, id, rank, kind, name, first_name, display_name, investor_id, org_nr, contact,
-      address, address2, postal_code, city, country, email, shares, opening_shares,
+      address, address2, postal_code, city, country, email, activity, shares, opening_shares,
       stake_text, pct, cum_pct, transfers_json, created_at, updated_at
     ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23, $23
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24, $24
     )
     ON CONFLICT (register_id, id) DO UPDATE SET
       rank = EXCLUDED.rank,
@@ -182,6 +196,7 @@ async function insertHolder(db: Db, registerId: string, holder: Shareholder, now
       city = EXCLUDED.city,
       country = EXCLUDED.country,
       email = EXCLUDED.email,
+      activity = EXCLUDED.activity,
       shares = EXCLUDED.shares,
       opening_shares = EXCLUDED.opening_shares,
       stake_text = EXCLUDED.stake_text,
@@ -206,6 +221,7 @@ async function insertHolder(db: Db, registerId: string, holder: Shareholder, now
       holder.city,
       holder.country,
       holder.email,
+      holder.activity === true,
       holder.shares,
       holder.openingShares,
       holder.stakeText,
@@ -484,6 +500,13 @@ function asText(value: unknown) {
   return value == null ? "" : String(value);
 }
 
+function parseYesNo(value: unknown): boolean | null {
+  const s = asText(value).trim().toLowerCase();
+  if (["yes", "y", "true", "1"].includes(s)) return true;
+  if (["no", "n", "false", "0", "off"].includes(s)) return false;
+  return null;
+}
+
 export type RegisterWriteResult =
   | { ok: true; register: AuroraEquityRegister; events: RegisterEvent[] }
   | { ok: false; error: string };
@@ -643,6 +666,28 @@ async function writeCell(
         })
       );
       next.shares = after;
+    } else if (field === "activity") {
+      const after = parseYesNo(rawValue);
+      if (after == null) return { ok: false, error: "Activity must be Yes or No." };
+      const before = current.activity ? "Yes" : "No";
+      next.activity = after;
+      events.push(
+        stampEvent({
+          actor,
+          source,
+          kind: "field_update",
+          holderId: next.id,
+          holderName: next.displayName,
+          shares: null,
+          field: "activity",
+          beforeValue: before,
+          afterValue: after ? "Yes" : "No",
+          counterpartyId: null,
+          counterpartyName: null,
+          groupId: null,
+          note: "Activity updated",
+        })
+      );
     } else if (field === "openingShares") {
       const trimmed = asText(rawValue).trim();
       const before = next.openingShares;
@@ -739,6 +784,7 @@ function parseIncomingHolder(
     city: asText(raw.city).trim() || "OSLO",
     country: asText(raw.country).trim() || "Norway",
     email: asText(raw.email).trim(),
+    activity: parseYesNo(raw.activity) === true,
     shares,
     openingShares: shares,
     transfers: {},
@@ -864,6 +910,7 @@ async function writeTransfer(
       city: "OSLO",
       country: "Norway",
       email: toEmail,
+      activity: false,
       shares: 0,
       openingShares: 0,
       stakeText: "0.00%",

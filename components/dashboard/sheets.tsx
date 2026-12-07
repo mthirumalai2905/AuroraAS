@@ -215,6 +215,25 @@ export function shareholderColumns(options?: {
         </a>
       ),
     },
+    {
+      key: "activity",
+      title: "Activity",
+      width: 96,
+      kind: "text",
+      align: "center",
+      value: (h) => (h.activity ? "Yes" : "No"),
+      render: (h) => (
+        <span
+          onMouseDown={(e) => e.stopPropagation()}
+          className={cn(
+            "inline-flex h-6 min-w-[44px] items-center justify-center rounded-full px-2 text-[11px] font-semibold",
+            h.activity ? "bg-[#30d158]/15 text-[#1f7a35]" : "bg-black/[0.05] text-neutral-500"
+          )}
+        >
+          {h.activity ? "Yes" : "No"}
+        </span>
+      ),
+    },
     ...(showBatch
       ? [
           {

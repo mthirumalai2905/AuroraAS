@@ -102,6 +102,7 @@ export function composeRegister(
         pct: 0,
         cumPct: 0,
         transfers: {},
+        activity: false,
       },
       top10Pct: shareholders.slice(0, 10).reduce((s, h) => s + h.pct, 0),
       countries: countries.size,

@@ -264,6 +264,7 @@ export function generateDummyShareholders(info: RegisterInfo): Shareholder[] {
       pct: 0,
       cumPct: 0,
       transfers: {},
+      activity: false,
     };
   });
 }

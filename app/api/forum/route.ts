@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { currentUser } from "@clerk/nextjs/server";
 import { resolveClerkStakeholder } from "@/lib/auth";
 import { applyForumWrite, loadForum, type ForumActor } from "@/lib/data/forum-db";
+import { restrictEmailsToActiveHolders } from "@/lib/data/forum-emails";
+import { loadRegister } from "@/lib/data/register-db";
 import { getRegisterInfo, resolveRegisterId } from "@/lib/data/registers";
 import { sendForumEmails } from "@/lib/forum-mailer";
 
@@ -44,7 +46,10 @@ export async function POST(request: Request) {
     const result = await applyForumWrite(registerId, user, body as Record<string, unknown>);
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
 
-    const emails = result.emails ?? [];
+    const notify = (body as { notify?: unknown }).notify === true;
+    const register = result.register ?? (notify ? await loadRegister(registerId) : null);
+    const emails =
+      notify && register ? restrictEmailsToActiveHolders(register, result.emails ?? []) : [];
     const recipientCount = emails.reduce((sum, e) => sum + e.to.length, 0);
     if (recipientCount > 0) {
       const forumUrl = `${new URL(request.url).origin}${getRegisterInfo(registerId)?.href ?? "/dashboard"}?forum=open`;

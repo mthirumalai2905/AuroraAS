@@ -229,6 +229,8 @@ export type Shareholder = RawShareholder & {
   contact: string | null;
   pct: number;
   cumPct: number;
+  /** Yes = may receive forum e-mail. No = never e-mail this holder. Defaults to no. */
+  activity: boolean;
 };
 
 export const SHARES_OUTSTANDING = 30_000_000;
@@ -270,6 +272,7 @@ function build(): Shareholder[] {
       contact: kind === "company" && r.firstName ? r.firstName : null,
       pct,
       cumPct: cum,
+      activity: false,
     };
   });
 }

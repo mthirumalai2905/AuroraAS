@@ -1,5 +1,4 @@
 // Who gets an e-mail for each forum event. Pure: builds messages, sends nothing.
-import { WRITE_ALLOWED_EMAILS } from "@/lib/auth";
 import type { AuroraEquityRegister } from "@/lib/data/aurora-equity";
 import { testInboxList } from "@/lib/data/test-inboxes";
 
@@ -10,6 +9,16 @@ export type ForumEmail = {
   lines: string[];
   cta: string;
 };
+
+export function activeMailEmails(register: AuroraEquityRegister) {
+  const out = new Set<string>();
+  for (const h of register.shareholders) {
+    if (!h.activity) continue;
+    const email = h.email.trim().toLowerCase();
+    if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !email.endsWith("@example.com")) out.add(email);
+  }
+  return out;
+}
 
 /** Lower-cased, de-duplicated addresses. When test inboxes are set, real holders are never included. */
 export function recipients(list: Array<string | null | undefined>, exclude: Array<string | null | undefined> = []) {
@@ -24,6 +33,48 @@ export function recipients(list: Array<string | null | undefined>, exclude: Arra
     out.add(email);
   }
   return [...out];
+}
+
+/** Drop any address that is not an Activity = Yes holder on this book. */
+export function restrictEmailsToActiveHolders(register: AuroraEquityRegister, emails: ForumEmail[]): ForumEmail[] {
+  const allowed = activeMailEmails(register);
+  return emails
+    .map((email) => ({ ...email, to: email.to.filter((addr) => allowed.has(addr.trim().toLowerCase())) }))
+    .filter((email) => email.to.length > 0);
+}
+
+export function previewForumNotifyCount(
+  register: AuroraEquityRegister,
+  action: string,
+  actorEmail: string,
+  offer?: {
+    sellerEmail: string;
+    sellerHolderId: string;
+    buyerEmail: string | null;
+    buyerHolderId: string | null;
+  } | null
+) {
+  const me = actorEmail.trim().toLowerCase();
+  const allowed = activeMailEmails(register);
+  const count = (list: Array<string | null | undefined>) => {
+    const set = new Set<string>();
+    for (const raw of list) {
+      const email = raw?.trim().toLowerCase();
+      if (!email || email === me || !allowed.has(email)) continue;
+      set.add(email);
+    }
+    return set.size;
+  };
+
+  if (action === "post-offer") return count([...allowed]);
+  if (!offer) return 0;
+  if (action === "interest") {
+    return count([offer.sellerEmail, holderEmail(register, offer.sellerHolderId)]);
+  }
+  if (action === "vote" || action === "cancel") {
+    return count([offer.sellerEmail, offer.buyerEmail, holderEmail(register, offer.sellerHolderId), holderEmail(register, offer.buyerHolderId)]);
+  }
+  return 0;
 }
 
 export function holderEmail(register: AuroraEquityRegister, holderId: string | null | undefined) {
@@ -45,7 +96,7 @@ export function offerPostedEmail(input: {
 }): ForumEmail {
   return {
     to: recipients(
-      input.register.shareholders.map((h) => h.email),
+      input.register.shareholders.filter((h) => h.activity).map((h) => h.email),
       [input.actorEmail, input.sellerHolderEmail]
     ),
     subject: `${input.registerName}: ${input.sellerHolderName} is offering ${n(input.shares)} shares`,
@@ -110,7 +161,7 @@ export function settledEmail(input: {
   buyerHolderName: string;
 }): ForumEmail {
   return {
-    to: recipients([...input.emails, ...WRITE_ALLOWED_EMAILS]),
+    to: recipients(input.emails),
     subject: `${input.registerName}: trade settled · ${n(input.shares)} shares`,
     headline: "Trade settled",
     lines: [

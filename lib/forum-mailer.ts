@@ -38,6 +38,7 @@ export async function sendForumEmails(emails: ForumEmail[] | undefined, url: str
     if (!email.to.length) continue;
     const { text, html } = render(email, url);
     for (const to of email.to) {
+      if (!to || to.endsWith("@example.com")) continue;
       if (testInboxList().length && !isTestInbox(to)) {
         console.warn("[forum-mail] skipped a non-test recipient");
         continue;

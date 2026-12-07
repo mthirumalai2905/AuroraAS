@@ -562,6 +562,13 @@ function Body({
                     </a>
                   </dd>
                 </div>
+                <div>
+                  <dt className="text-neutral-500">Activity</dt>
+                  <dd className="mt-0.5 font-medium text-neutral-900">{h.activity ? "Yes" : "No"}</dd>
+                  <p className="mt-0.5 text-[11px] text-neutral-400">
+                    {h.activity ? "May receive forum e-mail notifications." : "Never receives forum e-mail."}
+                  </p>
+                </div>
               </dl>
             </section>
           </>

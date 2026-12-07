@@ -253,6 +253,7 @@ export function generatePortfolioShareholders(companySlug: string): Shareholder[
       pct: 0,
       cumPct: 0,
       transfers: {},
+      activity: false,
     };
   });
 }

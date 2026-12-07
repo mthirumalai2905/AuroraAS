@@ -130,6 +130,7 @@ export function Dashboard({
     investorId: "",
     shares: "",
     email: "",
+    activity: false,
     city: "OSLO",
     country: "Norway",
     address: "",
@@ -252,7 +253,7 @@ export function Dashboard({
       (h) =>
         (kindFilter === "all" || h.kind === kindFilter) &&
         (!q ||
-          `${h.stakeText} ${h.shares} ${h.name} ${h.firstName} ${h.investorId} ${h.address} ${h.address2} ${h.postalCode} ${h.city} ${h.country} ${h.email}`
+          `${h.stakeText} ${h.shares} ${h.name} ${h.firstName} ${h.investorId} ${h.address} ${h.address2} ${h.postalCode} ${h.city} ${h.country} ${h.email} ${h.activity ? "yes" : "no"}`
             .toLowerCase()
             .includes(q))
     );
@@ -460,6 +461,7 @@ export function Dashboard({
       investorId: "",
       shares: "",
       email: "",
+      activity: false,
       city: "OSLO",
       country: "Norway",
       address: "",
@@ -1175,6 +1177,20 @@ export function Dashboard({
                     placeholder="investor@domain.no"
                     className="h-9 w-full rounded-lg border border-black/15 px-2.5 focus:border-[#0a84ff] focus:outline-none"
                   />
+                </label>
+                <label className="flex items-center justify-between gap-3 rounded-lg border border-black/10 bg-black/[0.02] px-3 py-2">
+                  <span>
+                    <span className="block text-[11.5px] font-medium text-neutral-700">Activity</span>
+                    <span className="block text-[11px] text-neutral-500">Yes means they can receive forum e-mails. No means they never get them.</span>
+                  </span>
+                  <select
+                    value={newHolder.activity ? "yes" : "no"}
+                    onChange={(e) => setNewHolder({ ...newHolder, activity: e.target.value === "yes" })}
+                    className="h-8 rounded-lg border border-black/15 bg-white px-2 text-[12.5px] font-medium"
+                  >
+                    <option value="no">No</option>
+                    <option value="yes">Yes</option>
+                  </select>
                 </label>
                 <div className="grid grid-cols-3 gap-2.5">
                   <label className="col-span-2 block">

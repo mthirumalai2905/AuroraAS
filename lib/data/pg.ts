@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS shareholders (
   city TEXT NOT NULL,
   country TEXT NOT NULL,
   email TEXT NOT NULL,
+  activity BOOLEAN NOT NULL DEFAULT FALSE,
   shares INTEGER NOT NULL,
   opening_shares INTEGER,
   stake_text TEXT NOT NULL,
@@ -343,6 +344,8 @@ CREATE INDEX IF NOT EXISTS forum_offers_open_idx
   ON forum_offers (register_id, status) WHERE status IN ('open','matched');
 CREATE INDEX IF NOT EXISTS shareholders_email_idx ON shareholders (register_id, email);
 CREATE INDEX IF NOT EXISTS register_events_group_idx ON register_events (register_id, group_id);
+
+ALTER TABLE shareholders ADD COLUMN IF NOT EXISTS activity BOOLEAN NOT NULL DEFAULT FALSE;
 `;
 
 export function ensureSchema() {

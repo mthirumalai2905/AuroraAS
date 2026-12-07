@@ -5,6 +5,7 @@ import { Check, MessageSquare, X } from "lucide-react";
 import type { AuroraEquityRegister, Shareholder } from "@/lib/data/aurora-equity";
 import type { ForumMessage, ForumOffer, ForumSnapshot } from "@/lib/data/forum";
 import { holdersForActor } from "@/lib/data/forum";
+import { previewForumNotifyCount } from "@/lib/data/forum-emails";
 import type { RegisterEvent } from "@/lib/data/register-log";
 import type { Stakeholder } from "@/lib/auth";
 import { fmt } from "@/lib/format";
@@ -41,6 +42,7 @@ export function ForumBoard({ user, registerId, register, forum, onForum, onSettl
   const [busy, setBusy] = useState(false);
   const [claimId, setClaimId] = useState<string | null>(null);
   const [claimHolderId, setClaimHolderId] = useState("");
+  const [pendingNotify, setPendingNotify] = useState<{ body: Record<string, unknown>; count: number } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
 
   const actor = { email: user.email, name: user.name, canWrite: user.canWrite, entity: user.entity };
@@ -56,6 +58,25 @@ export function ForumBoard({ user, registerId, register, forum, onForum, onSettl
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [forum.messages.length]);
+
+  const EMAIL_ACTIONS = new Set(["post-offer", "interest", "vote", "cancel"]);
+
+  function requestSend(body: Record<string, unknown>) {
+    if (busy) return;
+    const action = String(body.action ?? "");
+    if (!EMAIL_ACTIONS.has(action)) {
+      void send({ ...body, notify: false });
+      return;
+    }
+    const offerId = typeof body.offerId === "string" ? body.offerId : "";
+    const offer = offerId ? forum.offers.find((o) => o.id === offerId) ?? null : null;
+    const count = previewForumNotifyCount(register, action, user.email, offer);
+    if (count === 0) {
+      void send({ ...body, notify: false });
+      return;
+    }
+    setPendingNotify({ body, count });
+  }
 
   async function send(body: Record<string, unknown>) {
     if (busy) return;
@@ -83,6 +104,8 @@ export function ForumBoard({ user, registerId, register, forum, onForum, onSettl
             onNotice(`Both sides said yes. Credit and debit written to the register.${emailNote}`);
           } else if (emailed) {
             onNotice(emailNote.trim());
+          } else if (body.notify === false && EMAIL_ACTIONS.has(String(body.action))) {
+            onNotice("Posted without e-mail.");
           }
           return;
         } catch (error) {
@@ -102,7 +125,7 @@ export function ForumBoard({ user, registerId, register, forum, onForum, onSettl
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (asOffer) {
-      void send({
+      requestSend({
         action: "post-offer",
         text,
         holderId,
@@ -113,14 +136,14 @@ export function ForumBoard({ user, registerId, register, forum, onForum, onSettl
       return;
     }
     if (!text.trim()) return;
-    void send({ action: "post-chat", text });
+    requestSend({ action: "post-chat", text });
     setText("");
   }
 
   const openOffers = forum.offers.filter((o) => o.status === "open" || o.status === "matched").length;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
+    <div className="relative flex h-full min-h-0 flex-col bg-white">
       <div className="flex items-center justify-between border-b border-black/[0.08] px-4 py-3">
         <div>
           <div className="flex items-center gap-2 text-[14px] font-semibold text-neutral-900">
@@ -166,15 +189,15 @@ export function ForumBoard({ user, registerId, register, forum, onForum, onSettl
             onClaimId={setClaimId}
             onClaimHolder={setClaimHolderId}
             onInterest={(offerId) => {
-              void send({
+              requestSend({
                 action: "interest",
                 offerId,
                 holderId: claimHolderId || mineBuy[0]?.id || "",
               });
               setClaimId(null);
             }}
-            onVote={(offerId, vote) => void send({ action: "vote", offerId, vote })}
-            onCancel={(offerId) => void send({ action: "cancel", offerId })}
+            onVote={(offerId, vote) => requestSend({ action: "vote", offerId, vote })}
+            onCancel={(offerId) => requestSend({ action: "cancel", offerId })}
           />
         ))}
       </div>
@@ -221,7 +244,7 @@ export function ForumBoard({ user, registerId, register, forum, onForum, onSettl
                 onNotice("Enter how many shares to sell, then click Offer.");
                 return;
               }
-              void send({
+              requestSend({
                 action: "post-offer",
                 text,
                 holderId,
@@ -248,6 +271,55 @@ export function ForumBoard({ user, registerId, register, forum, onForum, onSettl
           </button>
         </div>
       </form>
+
+      {pendingNotify && (
+        <div className="absolute inset-0 z-20 grid place-items-center bg-black/30 px-4">
+          <div className="w-full max-w-[380px] rounded-2xl border border-black/[0.08] bg-white p-5 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.45)]">
+            <div className="text-[15px] font-semibold text-neutral-900">Send e-mail notifications?</div>
+            <p className="mt-2 text-[13px] leading-relaxed text-neutral-600">
+              This will e-mail {pendingNotify.count} member{pendingNotify.count === 1 ? "" : "s"} whose Activity is Yes.
+              Are you sure you want to ping them?
+            </p>
+            <p className="mt-2 text-[12px] text-neutral-400">
+              Holders set to Activity No are never e-mailed. Chat notes never send mail.
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const body = pendingNotify.body;
+                  setPendingNotify(null);
+                  void send({ ...body, notify: true });
+                }}
+                className="h-10 rounded-xl bg-[#0a84ff] text-[13px] font-semibold text-white disabled:opacity-40"
+              >
+                Yes, e-mail them
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const body = pendingNotify.body;
+                  setPendingNotify(null);
+                  void send({ ...body, notify: false });
+                }}
+                className="h-10 rounded-xl border border-black/[0.1] bg-white text-[13px] font-medium text-neutral-800 disabled:opacity-40"
+              >
+                No, post without e-mail
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setPendingNotify(null)}
+                className="h-9 text-[12.5px] text-neutral-500 hover:text-neutral-800"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
