@@ -101,6 +101,32 @@
     outline-offset: 3px;
     border-radius: 6px;
   }
+  a[href],
+  button,
+  label,
+  select,
+  summary,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  [role="link"],
+  [role="switch"],
+  [role="checkbox"],
+  [role="gridcell"],
+  input[type="button"],
+  input[type="submit"],
+  input[type="reset"],
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="file"] {
+    cursor: pointer;
+  }
+  :disabled,
+  [aria-disabled="true"],
+  button:disabled {
+    cursor: not-allowed;
+  }
 }
 
 html.lenis,

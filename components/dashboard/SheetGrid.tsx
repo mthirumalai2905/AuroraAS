@@ -461,7 +461,7 @@ export function SheetGrid<R>({
                     }
                   }}
                   className={cn(
-                    "sticky left-0 z-10 flex shrink-0 cursor-default select-none items-center justify-center border-b text-[11px] tabular-nums transition-colors duration-200",
+                    "sticky left-0 z-10 flex shrink-0 cursor-pointer select-none items-center justify-center border-b text-[11px] tabular-nums transition-colors duration-200",
                     tools ? "border-r border-black/[0.07]" : "border-black/[0.045]",
                     rowOn
                       ? tools
@@ -500,7 +500,7 @@ export function SheetGrid<R>({
                       }}
                       className={cn(
                         "relative flex shrink-0 select-none items-center border-b px-3 text-[13px] tabular-nums text-neutral-800 transition-colors duration-150",
-                        tools ? "cursor-cell border-r border-black/[0.06]" : "cursor-default border-black/[0.045]",
+                        tools ? "cursor-pointer border-r border-black/[0.06]" : "cursor-pointer border-black/[0.045]",
                         col.align === "right" ? "justify-end text-right" : col.align === "center" ? "justify-center" : "justify-start",
                         sticky ? "sticky z-10 bg-white group-hover/row:bg-[#f7f8fa]" : "z-0 group-hover/row:bg-[#f7f8fa]",
                         !sticky && col.tint
