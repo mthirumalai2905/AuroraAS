@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Search, Users } from "lucide-react";
 import type { Shareholder } from "@/lib/data/aurora-equity";
-import { registers, type RegisterInfo } from "@/lib/data/registers";
+import type { RegisterInfo } from "@/lib/data/registers";
 import { fmt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -39,10 +39,6 @@ export function RegisterSwitcher({ current, subtitle, holders, currentHolderId }
   }, [open]);
 
   const q = query.trim().toLowerCase();
-  const registerList = useMemo(
-    () => (q ? registers.filter((r) => `${r.name} ${r.ticker} ${r.orgNr}`.toLowerCase().includes(q)) : registers),
-    [q]
-  );
   const holderList = useMemo(
     () =>
       q
@@ -97,53 +93,20 @@ export function RegisterSwitcher({ current, subtitle, holders, currentHolderId }
                   ref={inputRef}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={`Search companies or ${holders.length} shareholders…`}
+                  placeholder={`Search ${holders.length} shareholders…`}
                   className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-neutral-400 focus:outline-none"
                 />
               </label>
             </div>
             <div className="max-h-[min(480px,65vh)] overflow-y-auto p-1">
-              {registerList.length > 0 && <SectionLabel>Companies · {registerList.length}</SectionLabel>}
-              {registerList.map((r) => {
-                const active = r.id === current.id && !currentHolder;
-                return (
-                  <Link
-                    key={r.id}
-                    href={r.href}
-                    onClick={close}
-                    className={cn(
-                      "flex items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors",
-                      active ? "bg-[#0a84ff]/10" : "hover:bg-black/[0.04]"
-                    )}
-                  >
-                    <span
-                      className="h-7 w-7 shrink-0 rounded-md"
-                      style={{ background: `linear-gradient(135deg, ${r.colors[0]}, ${r.colors[1]})` }}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-medium text-neutral-900">{r.name}</span>
-                      <span className="block truncate text-[11px] text-neutral-500">
-                        {r.ticker} · {fmt.int(r.sharesOutstanding)} shares{r.sample ? " · sample" : ""}
-                      </span>
-                    </span>
-                    {active && <Check className="h-4 w-4 shrink-0 text-[#0a84ff]" />}
-                  </Link>
-                );
-              })}
-
               {holderList.length > 0 && (
                 <SectionLabel>
                   <Users className="h-3 w-3" /> Shareholders of {current.shortName} · {holderList.length}
                 </SectionLabel>
               )}
               {holderList.map((h) => {
-                const active = h.kind === "company" ? h.id === current.id : h.id === currentHolderId;
-                const href =
-                  h.kind === "company"
-                    ? h.name.toUpperCase().includes("AURORA EQUITY")
-                      ? "/dashboard"
-                      : `/dashboard/${encodeURIComponent(h.id)}`
-                    : `${current.href}?holder=${encodeURIComponent(h.id)}`;
+                const active = h.id === currentHolderId;
+                const href = `${current.href}?holder=${encodeURIComponent(h.id)}`;
                 return (
                   <Link
                     key={h.id}
@@ -168,8 +131,8 @@ export function RegisterSwitcher({ current, subtitle, holders, currentHolderId }
                 );
               })}
 
-              {registerList.length === 0 && holderList.length === 0 && (
-                <div className="px-3 py-6 text-center text-[12px] text-neutral-400">No company or shareholder matches.</div>
+              {holderList.length === 0 && (
+                <div className="px-3 py-6 text-center text-[12px] text-neutral-400">No shareholder matches.</div>
               )}
             </div>
           </motion.div>

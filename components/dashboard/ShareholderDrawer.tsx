@@ -19,15 +19,22 @@ import {
   X,
 } from "lucide-react";
 import { holderKindStyle } from "@/components/dashboard/sheets";
+import { HolderTradePanel } from "@/components/dashboard/HolderTradePanel";
 import type { AuroraEquityRegister, Shareholder } from "@/lib/data/aurora-equity";
 import { buildPersonTradeSummary, type LedgerTransaction } from "@/lib/data/ledger";
+import type { TradeSnapshot } from "@/lib/data/trade";
 import { fmt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Props = {
   holder: Shareholder | null;
   register: AuroraEquityRegister;
+  registerId?: string;
+  userEmail?: string;
   liveTransactions?: LedgerTransaction[];
+  trade?: TradeSnapshot;
+  onTrade?: (trade: TradeSnapshot) => void;
+  displayOnly?: boolean;
   onSelectHolder?: (holder: Shareholder) => void;
   onClose: () => void;
   onNotice: (message: string) => void;
@@ -36,7 +43,12 @@ type Props = {
 export function ShareholderDrawer({
   holder,
   register,
+  registerId,
+  userEmail,
   liveTransactions = [],
+  trade,
+  onTrade,
+  displayOnly = false,
   onSelectHolder,
   onClose,
   onNotice,
@@ -70,7 +82,12 @@ export function ShareholderDrawer({
             <Body
               holder={holder}
               register={register}
+              registerId={registerId}
+              userEmail={userEmail}
               liveTransactions={liveTransactions}
+              trade={trade}
+              onTrade={onTrade}
+              displayOnly={displayOnly}
               onSelectHolder={onSelectHolder}
               onClose={onClose}
               onNotice={onNotice}
@@ -85,7 +102,12 @@ export function ShareholderDrawer({
 function Body({
   holder: h,
   register,
+  registerId,
+  userEmail,
   liveTransactions = [],
+  trade,
+  onTrade,
+  displayOnly = false,
   onSelectHolder,
   onClose,
   onNotice,
@@ -205,6 +227,16 @@ function Body({
       <div className="flex-1 space-y-5 overflow-y-auto p-5 scrollbar-thin">
         {tab === "analytics" ? (
           <>
+            {!displayOnly && registerId && userEmail && trade && onTrade && (
+              <HolderTradePanel
+                holder={h}
+                userEmail={userEmail}
+                registerId={registerId}
+                trade={trade}
+                onTrade={onTrade}
+                onNotice={onNotice}
+              />
+            )}
             {/* 4-Card KPI Strip: Opening, Credits (+In), Debits (-Out), Closing */}
             <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <div className="rounded-2xl border border-black/[0.06] bg-[#f8f8fa] p-3">

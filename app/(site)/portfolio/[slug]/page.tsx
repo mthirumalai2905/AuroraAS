@@ -128,7 +128,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ slug: 
                 <p className="text-ink-2">See your shares and how you compare to other major holders.</p>
               </div>
             </div>
-            <Button href={c.status === "Active" ? `/dashboard/${c.slug}` : "/dashboard"}>Open your register</Button>
+            <Button href="/dashboard">Open your register</Button>
           </div>
         </Reveal>
 

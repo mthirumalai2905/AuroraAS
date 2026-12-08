@@ -84,6 +84,33 @@ export function holderEmail(register: AuroraEquityRegister, holderId: string | n
 
 const n = (shares: number) => shares.toLocaleString("en-US");
 
+export function listingPostedEmail(input: {
+  registerName: string;
+  register: AuroraEquityRegister;
+  actorEmail: string;
+  actorName: string;
+  holderName: string;
+  side: "sell" | "buy";
+  shares: number;
+  note: string;
+}): ForumEmail {
+  const verb = input.side === "sell" ? "selling" : "buying";
+  return {
+    to: recipients(
+      input.register.shareholders.filter((h) => h.activity).map((h) => h.email),
+      [input.actorEmail]
+    ),
+    subject: `${input.registerName}: ${input.holderName} is ${verb} ${n(input.shares)} shares`,
+    headline: `${input.holderName} is ${verb} shares`,
+    lines: [
+      `${input.holderName} posted that they are ${verb} ${n(input.shares)} shares on ${input.registerName} (by ${input.actorName}).`,
+      ...(input.note ? [`“${input.note}”`] : []),
+      "This is a public notice only. Price and replies stay in a private thread with the poster.",
+    ],
+    cta: "Open the register",
+  };
+}
+
 export function offerPostedEmail(input: {
   registerName: string;
   register: AuroraEquityRegister;

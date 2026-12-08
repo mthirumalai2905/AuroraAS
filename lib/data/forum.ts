@@ -28,7 +28,7 @@ export type ForumMessage = {
   at: string;
   authorEmail: string;
   authorName: string;
-  kind: "chat" | "offer" | "system";
+  kind: "chat" | "offer" | "system" | "news";
   text: string;
   offerId: string | null;
   offer: ForumOffer | null;

@@ -346,6 +346,64 @@ CREATE INDEX IF NOT EXISTS shareholders_email_idx ON shareholders (register_id, 
 CREATE INDEX IF NOT EXISTS register_events_group_idx ON register_events (register_id, group_id);
 
 ALTER TABLE shareholders ADD COLUMN IF NOT EXISTS activity BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS trade_listings (
+  register_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  holder_id TEXT NOT NULL,
+  holder_name TEXT NOT NULL,
+  author_email TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  side TEXT NOT NULL,
+  shares INTEGER NOT NULL,
+  note TEXT NOT NULL,
+  active BOOLEAN NOT NULL,
+  forum_message_id TEXT,
+  PRIMARY KEY (register_id, id)
+);
+CREATE INDEX IF NOT EXISTS trade_listings_register ON trade_listings (register_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS trade_listings_holder ON trade_listings (register_id, holder_id);
+
+CREATE TABLE IF NOT EXISTS trade_threads (
+  register_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  listing_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  poster_email TEXT NOT NULL,
+  counterparty_email TEXT NOT NULL,
+  counterparty_name TEXT NOT NULL,
+  counterparty_holder_id TEXT,
+  status TEXT NOT NULL,
+  PRIMARY KEY (register_id, id)
+);
+CREATE INDEX IF NOT EXISTS trade_threads_listing ON trade_threads (register_id, listing_id);
+CREATE UNIQUE INDEX IF NOT EXISTS trade_threads_parties
+  ON trade_threads (register_id, listing_id, counterparty_email);
+
+CREATE TABLE IF NOT EXISTS trade_thread_messages (
+  register_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  author_email TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (register_id, id)
+);
+CREATE INDEX IF NOT EXISTS trade_thread_messages_thread ON trade_thread_messages (register_id, thread_id, at);
+
+DO $$ BEGIN
+  ALTER TABLE trade_listings ADD CONSTRAINT trade_listings_side_ck CHECK (side IN ('sell','buy'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE trade_listings ADD CONSTRAINT trade_listings_shares_pos CHECK (shares > 0);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE trade_threads ADD CONSTRAINT trade_threads_status_ck CHECK (status IN ('open','closed'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 `;
 
 export function ensureSchema() {

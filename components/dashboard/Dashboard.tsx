@@ -21,6 +21,7 @@ import {
   Rows4,
   Search,
   Sparkles,
+  User,
   X,
 } from "lucide-react";
 import { useClerk } from "@clerk/nextjs";
@@ -30,10 +31,12 @@ import { ShareholderDrawer } from "@/components/dashboard/ShareholderDrawer";
 import { ForumBoard } from "@/components/dashboard/ForumBoard";
 import { ForumNotifications } from "@/components/dashboard/ForumNotifications";
 import { useForumFeed } from "@/components/dashboard/useForumFeed";
+import { useTradeFeed } from "@/components/dashboard/useTradeFeed";
 import { RegistrarChatDrawer, type StagedAction } from "@/components/dashboard/RegistrarChatDrawer";
 import { SheetGrid, formatKind, toCSV, type Stats } from "@/components/dashboard/SheetGrid";
 import { companyHoldingsColumns, companyMatrixColumns, ledgerSheetColumns, registerLogColumns, shareholderColumns } from "@/components/dashboard/sheets";
 import type { AuroraEquityRegister, Shareholder, ShareholderKind } from "@/lib/data/aurora-equity";
+import { holderForEmail } from "@/lib/data/forum";
 import { buildCompanyMatrix } from "@/lib/data/company-matrix";
 import { buildLedgerTransactions } from "@/lib/data/ledger";
 import { composeRegister, eventsToLiveLedger, type RegisterEvent } from "@/lib/data/register-log";
@@ -118,7 +121,7 @@ export function Dashboard({
     window.localStorage.setItem("aurora-dashboard-view", JSON.stringify({ density, spreadsheetMode }));
   }, [density, spreadsheetMode]);
   const forumFeed = useForumFeed(registerInfo.id, user.email, !displayOnly);
-  const openForumOffers = forumFeed.forum.offers.filter((o) => o.status === "open" || o.status === "matched").length;
+  const tradeFeed = useTradeFeed(registerInfo.id, !displayOnly);
   const { markSeen: markForumSeen } = forumFeed;
   // While the forum panel is open, everything arriving counts as read.
   useEffect(() => {
@@ -149,6 +152,7 @@ export function Dashboard({
       }),
     [capTable.asOf, capTable.name, capTable.orgNr, capTable.shareClass, shareholdersState]
   );
+  const myHolding = useMemo(() => holderForEmail(liveCapTable, user.email), [liveCapTable, user.email]);
   const liveTransactions = useMemo(() => eventsToLiveLedger(eventsState), [eventsState]);
   const focusHolder = useMemo(
     () => (focusHolderId ? liveCapTable.shareholders.find((h) => h.id === focusHolderId) ?? null : null),
@@ -285,21 +289,9 @@ export function Dashboard({
     [liveCapTable.shareholders]
   );
 
-  const openShareholder = useCallback(
-    (h: Shareholder) => {
-      if (h.kind === "company") {
-        if (h.name.toUpperCase().includes("AURORA EQUITY")) {
-          if (registerInfo.id !== "aurora-equity") router.push("/dashboard");
-          else setHolderDrawer(h);
-          return;
-        }
-        if (h.id !== registerInfo.id) router.push(`/dashboard/${encodeURIComponent(h.id)}`);
-        return;
-      }
-      setHolderDrawer(h);
-    },
-    [registerInfo.id, router]
-  );
+  const openShareholder = useCallback((h: Shareholder) => {
+    setHolderDrawer(h);
+  }, []);
 
   const companyRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -623,9 +615,19 @@ export function Dashboard({
           )}
           {!displayOnly && (
             <>
+              {myHolding && (
+                <button
+                  onClick={() => setHolderDrawer(myHolding)}
+                  title="Open your holding — sell or buy from here"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-black/[0.08] bg-white px-2.5 text-[13px] font-medium text-neutral-800 shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all hover:bg-neutral-50 active:scale-[0.97] xl:px-3"
+                >
+                  <User className="h-4 w-4 text-[#0a84ff]" />
+                  <span className="hidden lg:inline">My shares</span>
+                </button>
+              )}
               <button
                 onClick={() => setForumOpen(true)}
-                title="Open the shareholder forum"
+                title="Public shareholder log — not for trading"
                 className={cn(
                   "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97] xl:px-3",
                   forumOpen
@@ -635,11 +637,6 @@ export function Dashboard({
               >
                 <MessagesSquare className="h-4 w-4 text-[#0a84ff]" />
                 <span className="hidden lg:inline">Forum</span>
-                {openForumOffers > 0 && (
-                  <span className="rounded-full bg-[#0a84ff]/12 px-1.5 text-[11px] tabular-nums text-[#0a6bd6]" title="Open offers">
-                    {openForumOffers}
-                  </span>
-                )}
               </button>
               <ForumNotifications
                 notifications={forumFeed.notifications}
@@ -1059,10 +1056,8 @@ export function Dashboard({
               <ForumBoard
                 user={user}
                 registerId={registerInfo.id}
-                register={liveCapTable}
                 forum={forumFeed.forum}
                 onForum={forumFeed.setForum}
-                onSettled={applyPersisted}
                 onNotice={notify}
                 onClose={() => setForumOpen(false)}
               />
@@ -1074,7 +1069,12 @@ export function Dashboard({
       <ShareholderDrawer
         holder={holderDrawer}
         register={liveCapTable}
+        registerId={registerInfo.id}
+        userEmail={user.email}
         liveTransactions={liveTransactions}
+        trade={tradeFeed.trade}
+        onTrade={tradeFeed.setTrade}
+        displayOnly={displayOnly}
         onSelectHolder={setHolderDrawer}
         onClose={closeHolderDrawer}
         onNotice={notify}

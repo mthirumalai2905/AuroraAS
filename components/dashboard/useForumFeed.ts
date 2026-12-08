@@ -54,7 +54,10 @@ export function useForumFeed(registerId: string, userEmail: string, enabled = tr
 
   /** Everyone else's posts and system updates, newest first. */
   const notifications = useMemo<ForumMessage[]>(
-    () => forum.messages.filter((m) => m.authorEmail.trim().toLowerCase() !== me).reverse(),
+    () =>
+      forum.messages
+        .filter((m) => m.kind !== "offer" && m.authorEmail.trim().toLowerCase() !== me)
+        .reverse(),
     [forum.messages, me]
   );
 

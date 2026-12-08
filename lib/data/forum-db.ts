@@ -11,6 +11,7 @@ import {
   type ForumSnapshot,
 } from "@/lib/data/forum";
 import { AURORA_REGISTER_ID, getRegisterInfo } from "@/lib/data/registers";
+import { assertWordLimit } from "@/lib/data/trade";
 import {
   closedEmail,
   holderEmail,
@@ -280,6 +281,9 @@ export async function applyForumWrite(
   const text = typeof body.text === "string" ? body.text.trim() : "";
 
   try {
+    if (action === "post-offer" || action === "interest" || action === "vote" || action === "cancel") {
+      return { ok: false, error: "Sell and buy start from your own shareholder row, not the forum." };
+    }
     if (!getRegisterInfo(registerId)) return { ok: false, error: `Unknown register "${registerId}".` };
     await ensureSchema();
     const register = await loadRegister(registerId);
@@ -289,6 +293,8 @@ export async function applyForumWrite(
 
     if (action === "post-chat") {
       if (!text) return { ok: false, error: "Message cannot be empty." };
+      const limit = assertWordLimit(text);
+      if (limit) return { ok: false, error: limit };
       await insertMessage(db, registerId, {
         authorEmail: actor.email,
         authorName: actor.name,

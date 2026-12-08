@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { Bell, CheckCheck, MessageSquare, Tag, Zap } from "lucide-react";
+import { Bell, CheckCheck, MessageSquare, Zap } from "lucide-react";
 import type { ForumMessage } from "@/lib/data/forum";
 import { fmt } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -25,6 +25,7 @@ function ago(iso: string) {
 }
 
 function describe(m: ForumMessage) {
+  if (m.kind === "news") return m.text;
   if (m.kind === "offer" && m.offer) {
     return `${m.authorName} offered ${fmt.int(m.offer.shares)} shares from ${m.offer.sellerHolderName}`;
   }
@@ -101,7 +102,7 @@ export function ForumNotifications({ notifications, unreadCount, seenAt, userEma
             <div className="max-h-[min(420px,60vh)] overflow-y-auto p-1">
               {items.length === 0 && (
                 <div className="px-4 py-10 text-center text-[12.5px] text-neutral-400">
-                  No forum activity yet. New offers, matches and settled trades show up here.
+                  No forum activity yet. Sell and buy notices show up here.
                 </div>
               )}
               {items.map((m) => {
@@ -109,7 +110,7 @@ export function ForumNotifications({ notifications, unreadCount, seenAt, userEma
                 const forMe =
                   m.offer &&
                   [m.offer.sellerEmail, m.offer.buyerEmail].some((e) => e && e.trim().toLowerCase() === me);
-                const Icon = m.kind === "offer" ? Tag : m.kind === "system" ? Zap : MessageSquare;
+                const Icon = m.kind === "news" || m.kind === "system" ? Zap : MessageSquare;
                 return (
                   <button
                     key={m.id}
