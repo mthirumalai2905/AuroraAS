@@ -26,7 +26,6 @@ import {
 } from "lucide-react";
 import { useClerk } from "@clerk/nextjs";
 import { LogoMark } from "@/components/ui/Logo";
-import { RegisterKpis } from "@/components/dashboard/RegisterKpis";
 import { ShareholderDrawer } from "@/components/dashboard/ShareholderDrawer";
 import { ForumBoard } from "@/components/dashboard/ForumBoard";
 import { ForumNotifications } from "@/components/dashboard/ForumNotifications";
@@ -45,6 +44,7 @@ import type { RegisterInfo } from "@/lib/data/registers";
 import { RegisterSwitcher } from "@/components/dashboard/RegisterSwitcher";
 import { fmt } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { TRADING_ENABLED } from "@/lib/config/phase";
 
 const SHEETS = [
   { id: "register", label: "Aurora Equity" },
@@ -121,7 +121,8 @@ export function Dashboard({
     window.localStorage.setItem("aurora-dashboard-view", JSON.stringify({ density, spreadsheetMode }));
   }, [density, spreadsheetMode]);
   const forumFeed = useForumFeed(registerInfo.id, user.email, !displayOnly);
-  const tradeFeed = useTradeFeed(registerInfo.id, !displayOnly);
+  // Trading UI is off on aurora-v1. Hook stays so Phase 2 can be flipped back on.
+  const tradeFeed = useTradeFeed(registerInfo.id, TRADING_ENABLED && !displayOnly);
   const { markSeen: markForumSeen } = forumFeed;
   // While the forum panel is open, everything arriving counts as read.
   useEffect(() => {
@@ -615,7 +616,7 @@ export function Dashboard({
           )}
           {!displayOnly && (
             <>
-              {myHolding && (
+              {TRADING_ENABLED && myHolding && (
                 <button
                   onClick={() => setHolderDrawer(myHolding)}
                   title="Open your holding — sell or buy from here"
@@ -627,7 +628,7 @@ export function Dashboard({
               )}
               <button
                 onClick={() => setForumOpen(true)}
-                title="Public shareholder log — not for trading"
+                title="Shareholder news and messages"
                 className={cn(
                   "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97] xl:px-3",
                   forumOpen
@@ -746,10 +747,6 @@ export function Dashboard({
                         ? `${eventsState.length} persisted register events · every add, credit, debit and field change`
                         : `Shareholder register of ${capTable.name} (org. nr ${capTable.orgNr}) · ${fmt.int(liveCapTable.sharesOutstanding)} shares across ${liveCapTable.summary.holders} holders`}
                 </p>
-              </div>
-
-              <div className="hidden md:block">
-                <RegisterKpis register={liveCapTable} />
               </div>
             </motion.div>
           )}
@@ -1056,6 +1053,7 @@ export function Dashboard({
               <ForumBoard
                 user={user}
                 registerId={registerInfo.id}
+                canWrite={canWrite}
                 forum={forumFeed.forum}
                 onForum={forumFeed.setForum}
                 onNotice={notify}
@@ -1072,8 +1070,8 @@ export function Dashboard({
         registerId={registerInfo.id}
         userEmail={user.email}
         liveTransactions={liveTransactions}
-        trade={tradeFeed.trade}
-        onTrade={tradeFeed.setTrade}
+        trade={TRADING_ENABLED ? tradeFeed.trade : undefined}
+        onTrade={TRADING_ENABLED ? tradeFeed.setTrade : undefined}
         displayOnly={displayOnly}
         onSelectHolder={setHolderDrawer}
         onClose={closeHolderDrawer}

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { holderKindStyle } from "@/components/dashboard/sheets";
 import { HolderTradePanel } from "@/components/dashboard/HolderTradePanel";
+import { TRADING_ENABLED } from "@/lib/config/phase";
 import type { AuroraEquityRegister, Shareholder } from "@/lib/data/aurora-equity";
 import { buildPersonTradeSummary, type LedgerTransaction } from "@/lib/data/ledger";
 import type { TradeSnapshot } from "@/lib/data/trade";
@@ -227,7 +228,8 @@ function Body({
       <div className="flex-1 space-y-5 overflow-y-auto p-5 scrollbar-thin">
         {tab === "analytics" ? (
           <>
-            {!displayOnly && registerId && userEmail && trade && onTrade && (
+            {/* Phase 1: sell/buy stays in HolderTradePanel but is not shown. */}
+            {TRADING_ENABLED && !displayOnly && registerId && userEmail && trade && onTrade && (
               <HolderTradePanel
                 holder={h}
                 userEmail={userEmail}

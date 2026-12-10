@@ -16,6 +16,7 @@ import {
   closedEmail,
   holderEmail,
   interestEmail,
+  newsPostedEmail,
   offerPostedEmail,
   settledEmail,
   voteNeededEmail,
@@ -295,13 +296,29 @@ export async function applyForumWrite(
       if (!text) return { ok: false, error: "Message cannot be empty." };
       const limit = assertWordLimit(text);
       if (limit) return { ok: false, error: limit };
+      const kind = actor.canWrite ? "news" : "chat";
       await insertMessage(db, registerId, {
         authorEmail: actor.email,
         authorName: actor.name,
-        kind: "chat",
+        kind,
         text,
       });
-      return { ok: true as const, forum: { messages: [], offers: [] } };
+      const wantNotify = body.notify === true && actor.canWrite;
+      return {
+        ok: true as const,
+        forum: { messages: [], offers: [] },
+        emails: wantNotify
+          ? [
+              newsPostedEmail({
+                registerName,
+                register,
+                actorEmail: actor.email,
+                actorName: actor.name,
+                text,
+              }),
+            ]
+          : [],
+      };
     }
 
     if (action === "post-offer") {

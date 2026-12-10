@@ -1,5 +1,8 @@
 "use client";
 
+// Phase 1 (`aurora-v1`): this panel is not mounted while TRADING_ENABLED is false.
+// Do not delete — restore from `main` or flip the flag in lib/config/phase.ts.
+
 import { useState } from "react";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import type { Shareholder } from "@/lib/data/aurora-equity";

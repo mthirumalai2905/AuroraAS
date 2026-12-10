@@ -66,6 +66,7 @@ export function previewForumNotifyCount(
     return set.size;
   };
 
+  if (action === "post-chat" || action === "post-news") return count([...allowed]);
   if (action === "post-offer") return count([...allowed]);
   if (!offer) return 0;
   if (action === "interest") {
@@ -83,6 +84,25 @@ export function holderEmail(register: AuroraEquityRegister, holderId: string | n
 }
 
 const n = (shares: number) => shares.toLocaleString("en-US");
+
+export function newsPostedEmail(input: {
+  registerName: string;
+  register: AuroraEquityRegister;
+  actorEmail: string;
+  actorName: string;
+  text: string;
+}): ForumEmail {
+  return {
+    to: recipients(
+      input.register.shareholders.filter((h) => h.activity).map((h) => h.email),
+      [input.actorEmail]
+    ),
+    subject: `${input.registerName}: ${input.actorName} posted news`,
+    headline: `News on ${input.registerName}`,
+    lines: [`${input.actorName} posted:`, `“${input.text}”`],
+    cta: "Open the forum",
+  };
+}
 
 export function listingPostedEmail(input: {
   registerName: string;

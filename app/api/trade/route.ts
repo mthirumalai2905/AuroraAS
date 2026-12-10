@@ -7,6 +7,7 @@ import { loadRegister } from "@/lib/data/register-db";
 import { getRegisterInfo, resolveRegisterId } from "@/lib/data/registers";
 import { applyTradeWrite, loadTrade } from "@/lib/data/trade-db";
 import { sendForumEmails } from "@/lib/forum-mailer";
+import { TRADING_ENABLED } from "@/lib/config/phase";
 
 export const runtime = "nodejs";
 
@@ -24,6 +25,9 @@ async function actor(): Promise<ForumActor | null> {
 }
 
 export async function GET(request: Request) {
+  if (!TRADING_ENABLED) {
+    return NextResponse.json({ error: "Trading is not part of this release." }, { status: 404 });
+  }
   const user = await actor();
   if (!user) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   const registerId = resolveRegisterId(new URL(request.url).searchParams.get("register"));
@@ -33,6 +37,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    if (!TRADING_ENABLED) {
+      return NextResponse.json({ error: "Trading is not part of this release." }, { status: 404 });
+    }
     const user = await actor();
     if (!user) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
 
