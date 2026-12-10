@@ -415,9 +415,34 @@ async function applyTestEmails(db: Db, registerId: string) {
   cache().delete(registerId);
 }
 
+/** One-shot: Activity Yes on the Gmail test inbox so forum mail can be verified. */
+async function applyMailTestActivity(db: Db, registerId: string) {
+  const email = "mthirumalai2905@gmail.com";
+  const flag = "mail_test_activity";
+  const current = await queryOne<{ value: string }>(
+    db,
+    "SELECT value FROM app_flags WHERE register_id = $1 AND key = $2",
+    [registerId, flag]
+  );
+  if (current?.value === email) return;
+
+  await db.query(
+    `UPDATE shareholders SET activity = TRUE, updated_at = $3
+     WHERE register_id = $1 AND lower(email) = $2`,
+    [registerId, email, new Date().toISOString()]
+  );
+  await db.query(
+    `INSERT INTO app_flags (register_id, key, value) VALUES ($1, $2, $3)
+     ON CONFLICT (register_id, key) DO UPDATE SET value = EXCLUDED.value`,
+    [registerId, flag, email]
+  );
+  cache().delete(registerId);
+}
+
 async function ensureSeeded(db: Db, registerId: string) {
   await seedIfEmpty(db, registerId);
   await applyTestEmails(db, registerId);
+  await applyMailTestActivity(db, registerId);
 }
 
 async function seedIfEmpty(db: Db, registerId: string) {
