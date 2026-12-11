@@ -96,6 +96,10 @@ const BATCH_TIMESTAMPS: Record<TransferKey, { date: string; dateLabel: string; t
   t22: { date: "2026-10-24", dateLabel: "24 Oct 2026", time: "14:16:55 CET" },
   t23: { date: "2026-10-24", dateLabel: "24 Oct 2026", time: "15:09:30 CET" },
   t24: { date: "2026-10-24", dateLabel: "24 Oct 2026", time: "16:02:14 CET" },
+  t25: { date: "2026-12-09", dateLabel: "09 Dec 2026", time: "09:18:40 CET" },
+  t26: { date: "2026-12-09", dateLabel: "09 Dec 2026", time: "10:05:12 CET" },
+  t27: { date: "2026-12-09", dateLabel: "09 Dec 2026", time: "11:22:55 CET" },
+  t28: { date: "2026-12-09", dateLabel: "09 Dec 2026", time: "14:40:08 CET" },
 };
 
 /**
