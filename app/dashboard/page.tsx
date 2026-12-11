@@ -4,7 +4,7 @@ import { requireDashboardUser } from "@/lib/dashboard-user";
 import { loadEvents, loadRegister } from "@/lib/data/register-db";
 import { AURORA_REGISTER_ID, getRegisterInfo } from "@/lib/data/registers";
 
-export const metadata: Metadata = { title: "Stakeholder dashboard" };
+export const metadata: Metadata = { title: "Aurora Equity shareholders book" };
 
 type Props = { searchParams: Promise<{ holder?: string | string[] }> };
 

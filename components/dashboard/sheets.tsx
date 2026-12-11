@@ -1,4 +1,4 @@
-import { TRANSFER_COLUMNS, type Shareholder } from "@/lib/data/aurora-equity";
+import type { Shareholder } from "@/lib/data/aurora-equity";
 
 const outstandingOf = (rows?: Shareholder[]) => rows?.reduce((s, h) => s + h.shares, 0) ?? 0;
 import type { CompanyMatrixRow, OwnershipBand } from "@/lib/data/company-matrix";
@@ -38,27 +38,38 @@ export function shareholderColumns(options?: {
   allShareholders?: Shareholder[];
   liveTransactions?: LedgerTransaction[];
   onInspectHolder?: (h: Shareholder) => void;
+  offers?: { holderId: string; side: "sell" | "buy"; label: string; listingId: string }[];
+  onOpenOffer?: (listingId: string) => void;
+  currentHolderId?: string | null;
 }): Column<Shareholder>[] {
-  const showBatch = options?.showBatchColumns ?? false;
-  const allHolders = options?.allShareholders ?? [];
-  const liveTxs = options?.liveTransactions ?? [];
-
-  const summaryMap = new Map<string, ReturnType<typeof buildPersonTradeSummary>>();
-  if (allHolders.length > 0) {
-    for (const h of allHolders) {
-      summaryMap.set(h.id, buildPersonTradeSummary(h, allHolders, liveTxs));
-    }
-  }
+  const offers = options?.offers ?? [];
+  const offerFor = (holderId: string, side: "sell" | "buy") =>
+    offers.find((o) => o.holderId === holderId && o.side === side) ?? null;
 
   return [
     {
       key: "name",
       title: "Shareholder",
-      width: 245,
+      width: 280,
       kind: "text",
       value: (h) => h.name,
-      render: (h) => <HolderCell h={h} sub={h.firstName || undefined} />,
+      render: (h) => (
+        <HolderCell h={h} sub={h.kind === "company" ? "Company" : "Private"} />
+      ),
       total: (rows) => <span className="text-neutral-500">{rows.length} holders</span>,
+    },
+    {
+      key: "first_name",
+      title: "Name",
+      width: 200,
+      kind: "text",
+      value: (h) => h.firstName,
+      render: (h) =>
+        h.firstName ? (
+          <span className="truncate font-medium text-neutral-800">{h.firstName}</span>
+        ) : (
+          <span className="text-neutral-300">—</span>
+        ),
     },
     {
       key: "stake_pct",
@@ -86,208 +97,60 @@ export function shareholderColumns(options?: {
       total: (rows) => fmt.int(rows.reduce((s, h) => s + h.shares, 0)),
     },
     {
-      key: "opening_shares",
-      title: "Opening Shares",
-      width: 130,
-      kind: "int",
-      align: "right",
-      tint: "bg-[#c9daf8]/15",
-      value: (h) => h.openingShares ?? 0,
-      render: (h) =>
-        h.openingShares !== null ? (
-          <span className="tabular-nums text-neutral-700">{fmt.int(h.openingShares)}</span>
-        ) : (
-          <span className="text-neutral-300">-</span>
-        ),
-      total: (rows) => fmt.int(rows.reduce((s, h) => s + (h.openingShares ?? 0), 0)),
-    },
-    {
-      key: "credits",
-      title: "Credits (+In)",
-      width: 128,
-      kind: "int",
-      align: "right",
-      editable: false,
-      accent: "#30d158",
-      value: (h) => summaryMap.get(h.id)?.totalCredits ?? 0,
-      render: (h) => {
-        const c = summaryMap.get(h.id)?.totalCredits ?? 0;
-        if (!c) return <span className="text-neutral-300">-</span>;
-        return (
-          <span className="inline-flex items-center rounded-md bg-[#30d158]/12 px-1.5 py-0.5 font-semibold tabular-nums text-[#1f7a35]">
-            +{fmt.int(c)}
-          </span>
-        );
-      },
-      total: (rows) => {
-        const tot = rows.reduce((s, h) => s + (summaryMap.get(h.id)?.totalCredits ?? 0), 0);
-        return tot ? <span className="text-[#1f7a35]">+{fmt.int(tot)}</span> : "-";
-      },
-    },
-    {
-      key: "debits",
-      title: "Debits (−Out)",
-      width: 128,
-      kind: "int",
-      align: "right",
+      key: "offer_sell",
+      title: "Offer to sell",
+      width: 180,
+      kind: "text",
       editable: false,
       accent: "#ff3b30",
-      value: (h) => summaryMap.get(h.id)?.totalDebits ?? 0,
+      value: (h) => offerFor(h.id, "sell")?.label ?? "",
       render: (h) => {
-        const d = summaryMap.get(h.id)?.totalDebits ?? 0;
-        if (!d) return <span className="text-neutral-300">-</span>;
-        return (
-          <span className="inline-flex items-center rounded-md bg-[#ff3b30]/12 px-1.5 py-0.5 font-semibold tabular-nums text-[#c92a2a]">
-            −{fmt.int(d)}
-          </span>
-        );
-      },
-      total: (rows) => {
-        const tot = rows.reduce((s, h) => s + (summaryMap.get(h.id)?.totalDebits ?? 0), 0);
-        return tot ? <span className="text-[#c92a2a]">−{fmt.int(tot)}</span> : "-";
-      },
-    },
-    {
-      key: "trade_activity",
-      title: "Trade History",
-      width: 155,
-      kind: "int",
-      align: "center",
-      editable: false,
-      value: (h) => summaryMap.get(h.id)?.events.length ?? 0,
-      render: (h) => {
-        const sum = summaryMap.get(h.id);
-        const count = sum?.events.length ?? 0;
+        const offer = offerFor(h.id, "sell");
+        if (!offer) return <span className="text-neutral-300">—</span>;
         return (
           <button
             type="button"
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              options?.onInspectHolder?.(h);
+              options?.onOpenOffer?.(offer.listingId);
             }}
-            className={cn(
-              "inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium transition-all",
-              count > 0
-                ? "bg-[#0a84ff]/12 text-[#0a6bd6] hover:bg-[#0a84ff]/20"
-                : "bg-black/[0.045] text-neutral-600 hover:bg-black/[0.09]"
-            )}
+            className="inline-flex max-w-full truncate rounded-md bg-[#ff3b30]/12 px-2 py-0.5 text-left text-[12px] font-semibold text-[#c92a2a] hover:bg-[#ff3b30]/20"
           >
-            <span className={cn("h-1.5 w-1.5 rounded-full", count > 0 ? "bg-[#0a84ff]" : "bg-neutral-400")} />
-            {count > 0 ? `${count} trade${count > 1 ? "s" : ""} · Chart` : "View profile"}
+            {offer.label}
           </button>
         );
       },
     },
     {
-      key: "investor_id",
-      title: "Investor ID",
-      width: 135,
+      key: "offer_buy",
+      title: "Offer to buy",
+      width: 180,
       kind: "text",
-      value: (h) => h.investorId,
-      render: (h) => <span className="font-mono text-[12px] text-neutral-700">{h.investorId}</span>,
+      editable: false,
+      accent: "#30d158",
+      value: (h) => offerFor(h.id, "buy")?.label ?? "",
+      render: (h) => {
+        const offer = offerFor(h.id, "buy");
+        if (!offer) return <span className="text-neutral-300">—</span>;
+        return (
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              options?.onOpenOffer?.(offer.listingId);
+            }}
+            className="inline-flex max-w-full truncate rounded-md bg-[#30d158]/12 px-2 py-0.5 text-left text-[12px] font-semibold text-[#1f7a35] hover:bg-[#30d158]/20"
+          >
+            {offer.label}
+          </button>
+        );
+      },
     },
-    {
-      key: "city",
-      title: "City",
-      width: 145,
-      kind: "text",
-      value: (h) => h.city,
-      render: (h) => h.city || <span className="text-neutral-300">-</span>,
-    },
-    {
-      key: "country",
-      title: "Country",
-      width: 120,
-      kind: "text",
-      value: (h) => h.country,
-      render: (h) => h.country || <span className="text-neutral-300">-</span>,
-    },
-    {
-      key: "email",
-      title: "E-mail",
-      width: 230,
-      kind: "text",
-      value: (h) => h.email,
-      render: (h) => (
-        <a href={`mailto:${h.email}`} onMouseDown={(e) => e.stopPropagation()} className="truncate text-[#0a6bd6] hover:underline">
-          {h.email}
-        </a>
-      ),
-    },
-    {
-      key: "activity",
-      title: "Activity",
-      width: 96,
-      kind: "text",
-      align: "center",
-      value: (h) => (h.activity ? "Yes" : "No"),
-      render: (h) => (
-        <span
-          onMouseDown={(e) => e.stopPropagation()}
-          className={cn(
-            "inline-flex h-6 min-w-[44px] items-center justify-center rounded-full px-2 text-[11px] font-semibold",
-            h.activity ? "bg-[#30d158]/15 text-[#1f7a35]" : "bg-black/[0.05] text-neutral-500"
-          )}
-        >
-          {h.activity ? "Yes" : "No"}
-        </span>
-      ),
-    },
-    ...(showBatch
-      ? [
-          {
-            key: "first_name",
-            title: "First name / Contact",
-            width: 190,
-            kind: "text" as const,
-            value: (h: Shareholder) => h.firstName,
-            render: (h: Shareholder) =>
-              h.firstName ? <span className="font-medium text-neutral-800">{h.firstName}</span> : <span className="text-neutral-300">-</span>,
-          },
-          {
-            key: "address",
-            title: "Address",
-            width: 210,
-            kind: "text" as const,
-            value: (h: Shareholder) => h.address,
-            render: (h: Shareholder) => h.address || <span className="text-neutral-300">-</span>,
-          },
-          {
-            key: "postal",
-            title: "Postal code",
-            width: 105,
-            kind: "text" as const,
-            value: (h: Shareholder) => h.postalCode,
-            render: (h: Shareholder) => h.postalCode || <span className="text-neutral-300">-</span>,
-          },
-          ...TRANSFER_COLUMNS.map((tc): Column<Shareholder> => ({
-            key: tc.key,
-            title: `${tc.title} (${tc.group})`,
-            width: 145,
-            kind: "int",
-            align: "right",
-            accent: tc.group === "1 oktober" ? "#e06666" : "#6aa84f",
-            value: (h) => h.transfers[tc.key] ?? "",
-            fill: (h) => {
-              const v = h.transfers[tc.key];
-              if (!v) return null;
-              return h.rank === 1 ? { color: "#e06666", opacity: 0.22 } : { color: "#6aa84f", opacity: 0.25 };
-            },
-            render: (h) => {
-              const v = h.transfers[tc.key];
-              if (v === undefined) return <span className="text-neutral-300">-</span>;
-              return <span className={cn("font-semibold tabular-nums", h.rank === 1 ? "text-[#a61c1c]" : "text-[#1f5f1b]")}>{v}</span>;
-            },
-            total: (rows) => {
-              const buyers = rows.filter((r) => r.rank !== 1).reduce((s, r) => s + (r.transfers[tc.key] ?? 0), 0);
-              return buyers ? String(buyers) : "";
-            },
-          })),
-        ]
-      : []),
   ];
 }
+
 
 export function ledgerSheetColumns(onSelectParty?: (holderId: string) => void): Column<LedgerTransaction>[] {
   return [

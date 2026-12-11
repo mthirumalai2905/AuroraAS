@@ -102,6 +102,9 @@ const FIELD_ALIASES: Record<
 
 const TRANSFER_KEYS = new Set<string>(TRANSFER_COLUMNS.map((c) => c.key));
 
+/** Bump this when aurora-equity.ts is replaced from a newer aksjebok tab so live Neon rows refresh. */
+const AKSJEBOK_VERSION = "2026-12-09";
+
 function metaFor(registerId: string): RegisterMeta {
   const info = getRegisterInfo(registerId);
   if (!info || registerId === AURORA_REGISTER_ID) return auroraEquity;
@@ -385,6 +388,7 @@ export async function loadRegister(registerId: string = AURORA_REGISTER_ID): Pro
 }
 
 async function applyTestEmails(db: Db, registerId: string) {
+  if (registerId !== AURORA_REGISTER_ID) return;
   const emails = testInboxList();
   if (!emails.length) return;
   const signature = emails.join(",");
@@ -417,6 +421,7 @@ async function applyTestEmails(db: Db, registerId: string) {
 
 /** One-shot: Activity Yes on the Gmail test inbox so forum mail can be verified. */
 async function applyMailTestActivity(db: Db, registerId: string) {
+  if (registerId !== AURORA_REGISTER_ID) return;
   const email = "mthirumalai2905@gmail.com";
   const flag = "mail_test_activity";
   const current = await queryOne<{ value: string }>(
@@ -439,8 +444,73 @@ async function applyMailTestActivity(db: Db, registerId: string) {
   cache().delete(registerId);
 }
 
+async function markAksjebokVersion(db: Db, registerId: string) {
+  await db.query(
+    `INSERT INTO app_flags (register_id, key, value) VALUES ($1, 'aksjebok_version', $2)
+     ON CONFLICT (register_id, key) DO UPDATE SET value = EXCLUDED.value`,
+    [registerId, AKSJEBOK_VERSION]
+  );
+}
+
+/** Replace the live Aurora book when aurora-equity.ts is newer than the last imported sheet. */
+async function applyLatestAksjebok(registerId: string) {
+  if (registerId !== AURORA_REGISTER_ID) return;
+  const current = await queryOne<{ value: string }>(
+    getPool(),
+    "SELECT value FROM app_flags WHERE register_id = $1 AND key = 'aksjebok_version'",
+    [registerId]
+  );
+  if (current?.value === AKSJEBOK_VERSION) return;
+
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    await lockRegister(client, registerId);
+    const again = await queryOne<{ value: string }>(
+      client,
+      "SELECT value FROM app_flags WHERE register_id = $1 AND key = 'aksjebok_version'",
+      [registerId]
+    );
+    if (again?.value === AKSJEBOK_VERSION) {
+      await client.query("ROLLBACK");
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const seeded = composeRegister(auroraEquity.shareholders, auroraEquity);
+    await persistRegister(client, registerId, seeded, "system", now);
+    await client.query(
+      `DELETE FROM trade_listings
+       WHERE register_id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM shareholders s
+           WHERE s.register_id = trade_listings.register_id AND s.id = trade_listings.holder_id
+         )`,
+      [registerId]
+    );
+    // Real sheet emails just landed — drop overlays so applyTestEmails / activity run again.
+    await client.query(
+      `DELETE FROM app_flags WHERE register_id = $1 AND key = ANY($2::text[])`,
+      [registerId, ["test_emails", "mail_test_activity"]]
+    );
+    await markAksjebokVersion(client, registerId);
+    await client.query("COMMIT");
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      /* ignore */
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+  cache().delete(registerId);
+}
+
 async function ensureSeeded(db: Db, registerId: string) {
   await seedIfEmpty(db, registerId);
+  await applyLatestAksjebok(registerId);
   await applyTestEmails(db, registerId);
   await applyMailTestActivity(db, registerId);
 }
@@ -452,12 +522,25 @@ async function seedIfEmpty(db: Db, registerId: string) {
     [registerId]
   );
   if ((countRow?.n ?? 0) > 0) return;
-  if (registerId !== AURORA_REGISTER_ID) return;
+  if (registerId !== AURORA_REGISTER_ID) {
+    const info = getRegisterInfo(registerId);
+    if (!info) return;
+    const now = new Date().toISOString();
+    const empty = composeRegister([], {
+      name: info.name,
+      orgNr: info.orgNr,
+      asOf: info.asOf,
+      shareClass: info.shareClass,
+    });
+    await persistRegister(db, registerId, empty, "system", now);
+    return;
+  }
 
   const now = new Date().toISOString();
 
   const seeded = composeRegister(auroraEquity.shareholders, auroraEquity);
   await persistRegister(db, registerId, seeded, "system", now);
+  await markAksjebokVersion(db, registerId);
 
   const semantic =
     seeded.shareholders.find((h) => h.investorId === "894577002" || h.name.toUpperCase() === "SEMANTIC AS") ??
@@ -826,58 +909,26 @@ async function writeAdd(
 ): Promise<RegisterWriteResult> {
   const parsed = parseIncomingHolder(body);
   if ("error" in parsed) return { ok: false, error: parsed.error };
-  const holders = await loadHolders(db, registerId);
-  if (holders.some((h) => h.id === parsed.id)) return { ok: false, error: "A shareholder with this id already exists." };
-  const now = new Date().toISOString();
-  const entry: Shareholder = {
-    ...parsed,
-    rank: holders.length + 1,
-    pct: 0,
-    cumPct: 0,
-    stakeText: "0.00%",
-  };
-  const register = composeRegister([...holders, entry], meta);
-  await persistRegister(db, registerId, register, actor, now);
-  const groupId = `add-${entry.id}`;
-  await insertEvent(
-    db,
-    registerId,
-    stampEvent({
-      actor,
-      source,
-      kind: "add",
-      holderId: entry.id,
-      holderName: entry.displayName,
-      shares: entry.shares,
-      field: "shares",
-      beforeValue: "0",
-      afterValue: String(entry.shares),
-      counterpartyId: "share-capital",
-      counterpartyName: "New issuance",
-      groupId,
-      note: `Added ${entry.displayName} to the register`,
-    })
-  );
-  await insertEvent(
-    db,
-    registerId,
-    stampEvent({
-      actor,
-      source,
-      kind: "credit",
-      holderId: entry.id,
-      holderName: entry.displayName,
-      shares: entry.shares,
-      field: "shares",
-      beforeValue: "0",
-      afterValue: String(entry.shares),
-      counterpartyId: "share-capital",
-      counterpartyName: "New issuance",
-      groupId,
-      note: "Initial share credit",
-    })
-  );
-  return { ok: true, register, events: [] };
+  const fromId = asText(body.fromId);
+  if (!fromId) {
+    return {
+      ok: false,
+      error: "Pick whose shares to deduct. Total share capital stays fixed — new holders receive a transfer, not new shares.",
+    };
+  }
+  return writeTransfer(meta, db, registerId, actor, source, {
+    shares: parsed.shares,
+    fromId,
+    toName: parsed.name,
+    toEmail: parsed.email,
+    toFirstName: parsed.firstName,
+    toInvestorId: parsed.investorId,
+    toAddress: parsed.address,
+    toCity: parsed.city,
+    toCountry: parsed.country,
+    toPostalCode: parsed.postalCode,
+    toActivity: parsed.activity,
+  });
 }
 
 async function writeTransfer(
@@ -918,24 +969,26 @@ async function writeTransfer(
   const created = !recipient;
   if (!recipient) {
     if (!toName) return { ok: false, error: "Recipient name is required for a new holder." };
-    const kind = inferHolderKind(toName, "");
+    const firstName = asText(body.toFirstName).trim();
+    const investorId = asText(body.toInvestorId).trim() || "—";
+    const kind = inferHolderKind(toName, investorId);
     recipient = {
       id: newHolderId(toEmail || toName),
       rank: holders.length + 1,
       kind,
       name: toName,
-      firstName: "",
-      displayName: toName,
-      investorId: "—",
-      orgNr: kind === "company" ? toName : null,
-      contact: null,
-      address: "",
+      firstName,
+      displayName: displayHolderName(toName, firstName, kind),
+      investorId,
+      orgNr: kind === "company" ? investorId : null,
+      contact: kind === "company" && firstName ? firstName : null,
+      address: asText(body.toAddress).trim(),
       address2: "",
-      postalCode: "",
-      city: "OSLO",
-      country: "Norway",
+      postalCode: asText(body.toPostalCode).trim(),
+      city: asText(body.toCity).trim() || "OSLO",
+      country: asText(body.toCountry).trim() || "Norway",
       email: toEmail,
-      activity: false,
+      activity: parseYesNo(body.toActivity) === true,
       shares: 0,
       openingShares: 0,
       stakeText: "0.00%",

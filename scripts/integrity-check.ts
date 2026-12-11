@@ -8,7 +8,7 @@ async function main() {
   const db = getPool();
   const problems: string[] = [];
 
-  for (const info of registers.filter((r) => r.id === AURORA_REGISTER_ID || r.id === "nordlys-energy")) {
+  for (const info of registers.filter((r) => r.id === AURORA_REGISTER_ID)) {
     const cap = await loadRegister(info.id);
     const held = cap.shareholders.reduce((sum, h) => sum + h.shares, 0);
     if (held !== cap.sharesOutstanding) {

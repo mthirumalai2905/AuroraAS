@@ -58,28 +58,38 @@ export function holdersWithEmail(register: AuroraEquityRegister, email: string |
   return register.shareholders.filter((h) => normalizeEmail(h.email) === key);
 }
 
-/** Prefer an existing person row for this email; otherwise the first holding. */
+/**
+ * The holding that belongs to this login.
+ * A shared test inbox is copied onto many rows so mail never hits real shareholders —
+ * that is not ownership. Several private holders with the same address → no "my shares".
+ */
 export function holderForEmail(register: AuroraEquityRegister, email: string | null | undefined): Shareholder | null {
   const matches = holdersWithEmail(register, email);
-  return matches.find((h) => h.kind === "person") ?? matches[0] ?? null;
+  if (!matches.length) return null;
+  const persons = matches.filter((h) => h.kind === "person");
+  if (persons.length > 1) return null;
+  return persons[0] ?? matches[0] ?? null;
 }
 
 /**
  * Anyone — including registrar admins — may only sell or receive through
- * holdings whose email matches theirs. Name is never an identity.
+ * a holding that is uniquely theirs. Name is never an identity.
  */
 export function holdersForActor(
   actor: ForumActor,
   register: AuroraEquityRegister,
   _role: ForumHolderRole = "sell"
 ): Shareholder[] {
-  return holdersWithEmail(register, actor.email);
+  const mine = holderForEmail(register, actor.email);
+  return mine ? [mine] : [];
 }
 
 export function actorCanUseHolder(
   actor: ForumActor,
   holder: Shareholder,
+  register: AuroraEquityRegister,
   _role: ForumHolderRole = "sell"
 ) {
-  return normalizeEmail(holder.email) === normalizeEmail(actor.email);
+  const mine = holderForEmail(register, actor.email);
+  return Boolean(mine && mine.id === holder.id);
 }

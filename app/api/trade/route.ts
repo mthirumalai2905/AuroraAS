@@ -32,7 +32,7 @@ export async function GET(request: Request) {
   if (!user) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   const registerId = resolveRegisterId(new URL(request.url).searchParams.get("register"));
   if (!registerId) return NextResponse.json({ error: "Unknown register." }, { status: 404 });
-  return NextResponse.json({ ok: true, trade: await loadTrade(registerId, user.email) });
+  return NextResponse.json({ ok: true, trade: await loadTrade(registerId, user.email, user.canWrite) });
 }
 
 export async function POST(request: Request) {

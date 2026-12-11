@@ -144,8 +144,8 @@ export async function loadForum(registerId: string = AURORA_REGISTER_ID): Promis
   return loadForumFor(registerId);
 }
 
-function canSellAs(actor: ForumActor, holder: Parameters<typeof actorCanUseHolder>[1]) {
-  return actorCanUseHolder(actor, holder, "sell");
+function canSellAs(actor: ForumActor, holder: Parameters<typeof actorCanUseHolder>[1], register: AuroraEquityRegister) {
+  return actorCanUseHolder(actor, holder, register, "sell");
 }
 
 async function insertMessage(
@@ -326,7 +326,7 @@ export async function applyForumWrite(
       const holderId = typeof body.holderId === "string" ? body.holderId : "";
       const holder = register.shareholders.find((h) => h.id === holderId);
       if (!holder) return { ok: false, error: "Choose the holder you are offering from." };
-      if (!canSellAs(actor, holder)) return { ok: false, error: "You cannot offer shares for that holder." };
+      if (!canSellAs(actor, holder, register)) return { ok: false, error: "You cannot offer shares for that holder." };
       if (!Number.isInteger(shares) || shares <= 0) return { ok: false, error: "Share amount must be a positive integer." };
       if (holder.shares < shares) {
         return { ok: false, error: `${holder.displayName} only holds ${holder.shares.toLocaleString("en-US")} shares.` };
@@ -380,7 +380,7 @@ export async function applyForumWrite(
 
       const requested = holderId ? register.shareholders.find((h) => h.id === holderId) : undefined;
       const holder =
-        requested && actorCanUseHolder(actor, requested, "buy")
+        requested && actorCanUseHolder(actor, requested, register, "buy")
           ? requested
           : holderForEmail(register, actor.email);
       const buyerHolderName = holder?.displayName ?? actor.name;
