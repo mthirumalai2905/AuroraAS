@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check,
   ChevronDown,
   Download,
   Keyboard,
@@ -27,18 +26,19 @@ import {
 import { useClerk } from "@clerk/nextjs";
 import { LogoMark } from "@/components/ui/Logo";
 import { ShareholderDrawer } from "@/components/dashboard/ShareholderDrawer";
-import { ForumBoard } from "@/components/dashboard/ForumBoard";
+import { ForumCommunity } from "@/components/dashboard/ForumCommunity";
 import { ForumNotifications } from "@/components/dashboard/ForumNotifications";
+import { InboxDrawer } from "@/components/dashboard/InboxDrawer";
+import { OfferPeek } from "@/components/dashboard/OfferPeek";
 import { useForumFeed } from "@/components/dashboard/useForumFeed";
 import { useTradeFeed } from "@/components/dashboard/useTradeFeed";
 import { RegistrarChatDrawer, type StagedAction } from "@/components/dashboard/RegistrarChatDrawer";
 import { SheetGrid, formatKind, toCSV, type Stats } from "@/components/dashboard/SheetGrid";
-import { companyHoldingsColumns, companyMatrixColumns, ledgerSheetColumns, registerLogColumns, shareholderColumns } from "@/components/dashboard/sheets";
+import { shareholderColumns } from "@/components/dashboard/sheets";
+import { formatOffer } from "@/lib/data/trade";
 import type { AuroraEquityRegister, Shareholder, ShareholderKind } from "@/lib/data/aurora-equity";
 import { holderForEmail } from "@/lib/data/forum";
-import { buildCompanyMatrix } from "@/lib/data/company-matrix";
-import { buildLedgerTransactions } from "@/lib/data/ledger";
-import { composeRegister, eventsToLiveLedger, type RegisterEvent } from "@/lib/data/register-log";
+import { composeRegister, type RegisterEvent } from "@/lib/data/register-log";
 import { canWriteDashboard, type Stakeholder } from "@/lib/auth";
 import type { RegisterInfo } from "@/lib/data/registers";
 import { RegisterSwitcher } from "@/components/dashboard/RegisterSwitcher";
@@ -47,11 +47,8 @@ import { cn } from "@/lib/utils";
 import { TRADING_ENABLED } from "@/lib/config/phase";
 
 const SHEETS = [
-  { id: "register", label: "Aurora Equity" },
-  { id: "ledger", label: "Trade Ledger" },
-  { id: "log", label: "Register log" },
-  { id: "companies", label: "Companies" },
-  { id: "matrix", label: "Ownership matrix" },
+  { id: "register", label: "Shareholders book" },
+  { id: "forum", label: "Forum" },
 ] as const;
 type SheetId = (typeof SHEETS)[number]["id"];
 type KindFilter = "all" | ShareholderKind;
@@ -78,7 +75,7 @@ export function Dashboard({
   const router = useRouter();
   const { signOut } = useClerk();
   const canWrite = Boolean(!displayOnly && user.canWrite && canWriteDashboard(user.email));
-  const [sheet, setSheet] = useState<SheetId>(focusHolderId ? "ledger" : "register");
+  const [sheet, setSheet] = useState<SheetId>("register");
   const [direction, setDirection] = useState(1);
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [density, setDensity] = useState<"compact" | "comfortable">("comfortable");
@@ -89,16 +86,18 @@ export function Dashboard({
   const [toast, setToast] = useState<{ id: number; msg: string } | null>(null);
   const [shareholdersState, setShareholdersState] = useState<Shareholder[]>(capTable.shareholders);
   const [eventsState, setEventsState] = useState<RegisterEvent[]>(events);
-  const [showBatchCols, setShowBatchCols] = useState(false);
   const [writeModalOpen, setWriteModalOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [forumOpen, setForumOpen] = useState(false);
-  // Links in notification e-mails end in ?forum=open: open the forum panel straight away.
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [focusThreadId, setFocusThreadId] = useState<string | null>(null);
+  const [peekListingId, setPeekListingId] = useState<string | null>(null);
+  const [fromHolderId, setFromHolderId] = useState("");
+  // Links in notification e-mails end in ?forum=open: open the forum page.
   useEffect(() => {
     if (displayOnly) return;
     const url = new URL(window.location.href);
     if (url.searchParams.get("forum") !== "open") return;
-    setForumOpen(true);
+    setSheet("forum");
     url.searchParams.delete("forum");
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }, [displayOnly]);
@@ -121,13 +120,11 @@ export function Dashboard({
     window.localStorage.setItem("aurora-dashboard-view", JSON.stringify({ density, spreadsheetMode }));
   }, [density, spreadsheetMode]);
   const forumFeed = useForumFeed(registerInfo.id, user.email, !displayOnly);
-  // Trading UI is off on aurora-v1. Hook stays so Phase 2 can be flipped back on.
   const tradeFeed = useTradeFeed(registerInfo.id, TRADING_ENABLED && !displayOnly);
   const { markSeen: markForumSeen } = forumFeed;
-  // While the forum panel is open, everything arriving counts as read.
   useEffect(() => {
-    if (forumOpen) markForumSeen();
-  }, [forumOpen, markForumSeen, forumFeed.forum.messages.length]);
+    if (sheet === "forum") markForumSeen();
+  }, [sheet, markForumSeen, forumFeed.forum.messages.length]);
   const [newHolder, setNewHolder] = useState({
     name: "",
     firstName: "",
@@ -154,11 +151,14 @@ export function Dashboard({
     [capTable.asOf, capTable.name, capTable.orgNr, capTable.shareClass, shareholdersState]
   );
   const myHolding = useMemo(() => holderForEmail(liveCapTable, user.email), [liveCapTable, user.email]);
-  const liveTransactions = useMemo(() => eventsToLiveLedger(eventsState), [eventsState]);
   const focusHolder = useMemo(
     () => (focusHolderId ? liveCapTable.shareholders.find((h) => h.id === focusHolderId) ?? null : null),
     [focusHolderId, liveCapTable.shareholders]
   );
+
+  useEffect(() => {
+    if (focusHolder) setHolderDrawer(focusHolder);
+  }, [focusHolder]);
 
   const applyPersisted = useCallback((register: AuroraEquityRegister, nextEvents: RegisterEvent[]) => {
     setShareholdersState(register.shareholders);
@@ -230,11 +230,9 @@ export function Dashboard({
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j" && canWrite) {
         e.preventDefault();
         setChatOpen((o) => !o);
-      } else if (e.key === "Escape" && forumOpen) {
-        setForumOpen(false);
       } else if (e.key === "Escape" && chatOpen) {
         setChatOpen(false);
       } else if (
@@ -250,115 +248,50 @@ export function Dashboard({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [chatOpen, forumOpen, toggleEntireScreen]);
+  }, [canWrite, chatOpen, toggleEntireScreen]);
 
   const holdersRows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return liveCapTable.shareholders.filter(
       (h) =>
         (kindFilter === "all" || h.kind === kindFilter) &&
-        (!q ||
-          `${h.stakeText} ${h.shares} ${h.name} ${h.firstName} ${h.investorId} ${h.address} ${h.address2} ${h.postalCode} ${h.city} ${h.country} ${h.email} ${h.activity ? "yes" : "no"}`
-            .toLowerCase()
-            .includes(q))
+        (!q || `${h.stakeText} ${h.shares} ${h.name} ${h.firstName} ${h.kind}`.toLowerCase().includes(q))
     );
   }, [liveCapTable.shareholders, kindFilter, query]);
-
-  const allLedgerRows = useMemo(
-    () => buildLedgerTransactions(liveCapTable.shareholders, liveTransactions),
-    [liveCapTable.shareholders, liveTransactions]
-  );
-
-  const ledgerRows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const base = focusHolder
-      ? allLedgerRows.filter((tx) => tx.sellerId === focusHolder.id || tx.buyerId === focusHolder.id)
-      : allLedgerRows;
-    if (!q) return base;
-    return base.filter((tx) =>
-      `${tx.id} ${tx.dateLabel} ${tx.batchGroup} ${tx.sellerName} ${tx.buyerName} ${tx.shares} ${tx.auditHash}`
-        .toLowerCase()
-        .includes(q)
-    );
-  }, [allLedgerRows, focusHolder, query]);
-
-  const selectHolderById = useCallback(
-    (holderId: string) => {
-      const found = liveCapTable.shareholders.find((h) => h.id === holderId);
-      if (found) setHolderDrawer(found);
-    },
-    [liveCapTable.shareholders]
-  );
 
   const openShareholder = useCallback((h: Shareholder) => {
     setHolderDrawer(h);
   }, []);
 
-  const companyRows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return liveCapTable.shareholders.filter(
-      (h) =>
-        h.kind === "company" &&
-        (!q ||
-          `${h.name} ${h.firstName} ${h.investorId} ${h.address} ${h.city} ${h.country} ${h.email}`
-            .toLowerCase()
-            .includes(q))
-    );
-  }, [liveCapTable.shareholders, query]);
-
-  const matrixRows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return buildCompanyMatrix(liveCapTable.shareholders).filter(
-      (h) =>
-        !q ||
-        `${h.name} ${h.investorId} ${h.city} ${h.country} ${h.band} ${h.leaderName} ${h.nextPeerName ?? ""}`
-          .toLowerCase()
-          .includes(q)
-    );
-  }, [liveCapTable.shareholders, query]);
-
-  const cCols = useMemo(
+  const offerRows = useMemo(
     () =>
-      companyHoldingsColumns({
-        allShareholders: liveCapTable.shareholders,
-        liveTransactions,
-        onInspectHolder: setHolderDrawer,
-      }),
-    [liveCapTable.shareholders, liveTransactions]
+      tradeFeed.trade.listings
+        .filter((l) => l.active)
+        .map((l) => ({
+          holderId: l.holderId,
+          side: l.side,
+          label: formatOffer(l),
+          listingId: l.id,
+        })),
+    [tradeFeed.trade.listings]
   );
-  const logRows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const rows = [...eventsState]
-      .reverse()
-      .filter((e) => !focusHolder || e.holderId === focusHolder.id || e.counterpartyId === focusHolder.id);
-    if (!q) return rows;
-    return rows.filter((e) =>
-      `${e.kind} ${e.holderName} ${e.counterpartyName ?? ""} ${e.field ?? ""} ${e.note ?? ""} ${e.actor} ${e.source} ${e.auditHash}`
-        .toLowerCase()
-        .includes(q)
-    );
-  }, [eventsState, focusHolder, query]);
-  const mCols = useMemo(() => companyMatrixColumns(registerInfo.shortName), [registerInfo.shortName]);
-  const sheetLabel = (id: SheetId) => (id === "register" ? registerInfo.shortName : SHEETS.find((s) => s.id === id)?.label ?? id);
-  const logCols = useMemo(() => registerLogColumns(), []);
-  const lCols = useMemo(() => ledgerSheetColumns(selectHolderById), [selectHolderById]);
+  const sheetLabel = (id: SheetId) =>
+    id === "register" ? `${registerInfo.shortName} book` : SHEETS.find((s) => s.id === id)?.label ?? id;
   const sCols = useMemo(
     () =>
       shareholderColumns({
-        showBatchColumns: showBatchCols && registerInfo.hasBatchColumns,
         allShareholders: liveCapTable.shareholders,
-        liveTransactions,
         onInspectHolder: setHolderDrawer,
+        offers: offerRows,
+        onOpenOffer: setPeekListingId,
+        currentHolderId: myHolding?.id ?? null,
       }),
-    [showBatchCols, registerInfo.hasBatchColumns, liveCapTable.shareholders, liveTransactions]
+    [liveCapTable.shareholders, offerRows, myHolding?.id]
   );
 
   const counts: Record<SheetId, number> = {
     register: holdersRows.length,
-    ledger: ledgerRows.length,
-    log: logRows.length,
-    companies: companyRows.length,
-    matrix: matrixRows.length,
+    forum: forumFeed.forum.messages.length,
   };
 
   function switchSheet(id: SheetId) {
@@ -369,16 +302,7 @@ export function Dashboard({
   }
 
   function exportCSV() {
-    const csv =
-      sheet === "register"
-        ? toCSV(sCols, holdersRows)
-        : sheet === "ledger"
-          ? toCSV(lCols, ledgerRows)
-          : sheet === "log"
-            ? toCSV(logCols, logRows)
-            : sheet === "companies"
-              ? toCSV(cCols, companyRows)
-              : toCSV(mCols, matrixRows);
+    const csv = toCSV(sCols, holdersRows);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -434,11 +358,21 @@ export function Dashboard({
       notify("Please enter a valid shareholder name and share count.");
       return;
     }
+    if (!fromHolderId) {
+      notify("Pick whose shares to deduct. Total share capital stays the same.");
+      return;
+    }
 
     const res = await fetch("/api/register/write", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ register: registerInfo.id, action: "add-shareholder", source: "modal", holder: newHolder }),
+        body: JSON.stringify({
+          register: registerInfo.id,
+          action: "add-shareholder",
+          source: "modal",
+          holder: newHolder,
+          fromId: fromHolderId,
+        }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.register) {
@@ -448,6 +382,7 @@ export function Dashboard({
 
     applyPersisted(data.register, data.events ?? eventsState);
     setWriteModalOpen(false);
+    setFromHolderId("");
     setNewHolder({
       name: "",
       firstName: "",
@@ -572,16 +507,7 @@ export function Dashboard({
         <Link href="/" className="flex items-center gap-2 rounded-lg p-1 transition-colors hover:bg-black/[0.04]" aria-label="Aurora Equity website">
           <LogoMark className="h-6 w-6" />
         </Link>
-        <RegisterSwitcher
-          current={registerInfo}
-          subtitle={
-            displayOnly
-              ? `Sample register · as of ${fmt.date(capTable.asOf)}`
-              : `${user.entity} · as of ${fmt.date(capTable.asOf)}`
-          }
-          holders={liveCapTable.shareholders}
-          currentHolderId={focusHolder?.id ?? null}
-        />
+        <RegisterSwitcher current={registerInfo} />
 
         <label className="group mx-auto hidden h-9 min-w-0 flex-1 max-w-md items-center gap-2 rounded-xl bg-black/[0.045] px-3 transition-all focus-within:bg-white focus-within:shadow-[0_0_0_3px_rgba(10,132,255,0.25)] md:flex">
           <Search className="h-4 w-4 text-neutral-400" />
@@ -589,15 +515,7 @@ export function Dashboard({
             ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              sheet === "ledger"
-                ? "Search ledger refs, counterparties, audit hashes…"
-                : sheet === "log"
-                  ? "Search adds, credits, debits, actors, audit hashes…"
-                  : sheet === "companies" || sheet === "matrix"
-                    ? "Search registered companies, org. numbers, cities…"
-                    : "Search shareholders, org. numbers, cities, e-mails…"
-            }
+            placeholder={sheet === "forum" ? "Search is on the forum page" : "Search shareholders by name…"}
             className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-neutral-400 focus:outline-none"
           />
           <kbd className="rounded-md border border-black/10 bg-white px-1.5 py-0.5 font-sans text-[10px] text-neutral-400">Ctrl K</kbd>
@@ -608,7 +526,7 @@ export function Dashboard({
             <button
               onClick={() => setWriteModalOpen(true)}
               title="Write a new shareholder entry"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0a84ff] px-2.5 text-[13px] font-medium text-white shadow-[0_1px_2px_rgba(10,132,255,0.28)] transition-all hover:bg-[#0070e0] active:scale-[0.97] xl:px-3"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-black/[0.08] bg-white px-2.5 text-[13px] font-medium text-neutral-800 shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all hover:bg-neutral-50 active:scale-[0.97] xl:px-3"
             >
               <Plus className="h-4 w-4" />
               <span className="hidden lg:inline">Write entry</span>
@@ -616,10 +534,10 @@ export function Dashboard({
           )}
           {!displayOnly && (
             <>
-              {TRADING_ENABLED && myHolding && (
+              {myHolding && (
                 <button
                   onClick={() => setHolderDrawer(myHolding)}
-                  title="Open your holding — sell or buy from here"
+                  title="Set your offer to sell or buy"
                   className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-black/[0.08] bg-white px-2.5 text-[13px] font-medium text-neutral-800 shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all hover:bg-neutral-50 active:scale-[0.97] xl:px-3"
                 >
                   <User className="h-4 w-4 text-[#0a84ff]" />
@@ -627,41 +545,33 @@ export function Dashboard({
                 </button>
               )}
               <button
-                onClick={() => setForumOpen(true)}
-                title="Shareholder news and messages"
-                className={cn(
-                  "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97] xl:px-3",
-                  forumOpen
-                    ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]"
-                    : "border-black/[0.08] bg-white text-neutral-800 hover:bg-neutral-50"
-                )}
+                onClick={() => {
+                  setInboxOpen(true);
+                  setFocusThreadId(null);
+                }}
+                title="Private messages"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-black/[0.08] bg-white px-2.5 text-[13px] font-medium text-neutral-800 shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all hover:bg-neutral-50 active:scale-[0.97] xl:px-3"
               >
                 <MessagesSquare className="h-4 w-4 text-[#0a84ff]" />
-                <span className="hidden lg:inline">Forum</span>
+                <span className="hidden lg:inline">Messages</span>
+                {tradeFeed.trade.threads.length > 0 && (
+                  <span className="rounded-full bg-[#0a84ff]/12 px-1.5 text-[11px] tabular-nums text-[#0a6bd6]">
+                    {tradeFeed.trade.threads.length}
+                  </span>
+                )}
               </button>
               <ForumNotifications
                 notifications={forumFeed.notifications}
                 unreadCount={forumFeed.unreadCount}
                 seenAt={forumFeed.seenAt}
                 userEmail={user.email}
-                onOpenForum={() => setForumOpen(true)}
+                onOpenForum={() => {
+                  setSheet("forum");
+                }}
                 onMarkSeen={forumFeed.markSeen}
               />
             </>
           )}
-          <button
-            onClick={() => setChatOpen((o) => !o)}
-            title="Open Registrar Copilot (Ctrl+J)"
-            className={cn(
-              "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-all active:scale-[0.97] xl:px-3",
-              chatOpen
-                ? "border-[#231d3a] bg-[#231d3a] text-white"
-                : "border-black/[0.08] bg-white text-neutral-800 hover:bg-neutral-50"
-            )}
-          >
-            <Sparkles className="h-3.5 w-3.5 text-[#0a84ff]" />
-            <span className="hidden lg:inline">Copilot</span>
-          </button>
 
           <span className="mx-0.5 hidden h-6 w-px bg-black/[0.08] sm:block" />
 
@@ -699,6 +609,17 @@ export function Dashboard({
                   {canWrite ? "Write access" : "Read-only"}
                 </div>
               </div>
+              {canWrite && (
+                <button
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setChatOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[13px] hover:bg-black/[0.04]"
+                >
+                  <Sparkles className="h-4 w-4 text-[#0a84ff]" /> Registrar tools
+                </button>
+              )}
               <Link href="/" className="flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] hover:bg-black/[0.04]">
                 Back to aurora-as.com
               </Link>
@@ -728,24 +649,20 @@ export function Dashboard({
             >
               <div className="flex min-w-0 items-center justify-between gap-4 px-0.5">
                 <h1 suppressHydrationWarning className="flex shrink-0 items-center gap-2 text-[17px] font-semibold tracking-tight">
-                  Welcome, {user.name.split(" ")[0]}
+                  {registerInfo.shortName} shareholders book
                   {registerInfo.sample && (
                     <span
-                      title="Generated opening register for this portfolio company. Trades and edits you make here are saved for real."
+                      title="Waiting for the official Semantic shareholder book."
                       className="rounded-full bg-[#ff9f0a]/15 px-2 py-0.5 text-[11px] font-medium tracking-normal text-[#b25000]"
                     >
-                      Sample register
+                      Awaiting book
                     </span>
                   )}
                 </h1>
                 <p className="min-w-0 truncate text-[12.5px] text-neutral-500">
-                  {sheet === "companies"
-                    ? `${liveCapTable.summary.companies} registered companies on the ${capTable.name} register · ${fmt.pct(liveCapTable.summary.companySharesPct, 1)} of share capital`
-                    : sheet === "matrix"
-                      ? `Ownership matrix of registered companies in ${capTable.name} · ranked by stake, city cluster and control band`
-                      : sheet === "log"
-                        ? `${eventsState.length} persisted register events · every add, credit, debit and field change`
-                        : `Shareholder register of ${capTable.name} (org. nr ${capTable.orgNr}) · ${fmt.int(liveCapTable.sharesOutstanding)} shares across ${liveCapTable.summary.holders} holders`}
+                  {sheet === "forum"
+                    ? "Public forum — channels and threads. Offers stay on the shareholders list."
+                    : `${fmt.int(liveCapTable.sharesOutstanding)} shares · ${liveCapTable.summary.holders} holders`}
                 </p>
               </div>
             </motion.div>
@@ -774,25 +691,6 @@ export function Dashboard({
                     { value: "person", label: `Private · ${liveCapTable.summary.persons}` },
                   ]}
                 />
-                {registerInfo.hasBatchColumns && (
-                <button
-                  type="button"
-                  onClick={() => setShowBatchCols((v) => !v)}
-                  title="Show or hide the 24 historical October batch transfer columns"
-                  aria-pressed={showBatchCols}
-                  className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13px] font-medium transition-all active:scale-[0.97]", showBatchCols ? "border-[#0a84ff]/30 bg-[#0a84ff]/10 text-[#0a6bd6]" : "border-black/[0.08] bg-white text-neutral-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:bg-neutral-50")}
-                >
-                  <span
-                    className={cn(
-                      "grid h-3.5 w-3.5 place-items-center rounded-[4px] border transition-colors",
-                      showBatchCols ? "border-[#0a84ff] bg-[#0a84ff] text-white" : "border-black/25 bg-white"
-                    )}
-                  >
-                    {showBatchCols && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
-                  </span>
-                  Batch columns
-                </button>
-                )}
               </motion.div>
             )}
           </AnimatePresence>
@@ -867,7 +765,6 @@ export function Dashboard({
                     ...(canWrite && isRegister ? ([["Edit a cell", "Enter / double-click"]] as const) : []),
                     ["Shareholder details", "Enter"],
                     ["Search", "Ctrl K"],
-                    ["Copilot", "Ctrl J"],
                     ["Entire screen", "F"],
                   ] as const
                 ).map(([label, keys]) => (
@@ -892,14 +789,28 @@ export function Dashboard({
             {entireScreen ? <Shrink className="h-3.5 w-3.5" /> : <Expand className="h-3.5 w-3.5" />}
             <span>{entireScreen ? "Exit entire screen" : "Entire screen"}</span>
           </button>
-          <button
-            onClick={exportCSV}
-            title="Export this sheet as CSV"
-            className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13px] font-medium transition-all active:scale-[0.97]", "border-black/[0.08] bg-white text-neutral-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:bg-neutral-50")}
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export</span>
-          </button>
+          {sheet === "register" && (
+            <>
+              <a
+                href={`/api/trade/subscription?register=${encodeURIComponent(registerInfo.id)}`}
+                target="_blank"
+                rel="noreferrer"
+                title="Blank subscription form — fill in buyer and seller yourself"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-black/[0.08] bg-white px-3 text-[13px] font-medium text-neutral-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:bg-neutral-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Subscription form</span>
+              </a>
+              <button
+                onClick={exportCSV}
+                title="Export this sheet as CSV"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-black/[0.08] bg-white px-3 text-[13px] font-medium text-neutral-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:bg-neutral-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* Workbook */}
@@ -933,58 +844,20 @@ export function Dashboard({
                     getRowId={(h) => h.id}
                     onOpenRow={openShareholder}
                     onWriteCell={canWrite ? handleWriteShareholderCell : undefined}
-                    emptyMessage="No shareholders match your search."
+                    emptyMessage={
+                      liveCapTable.shareholders.length === 0
+                        ? "This shareholders book is empty. The official list has not been imported yet."
+                        : "No shareholders match your search."
+                    }
                     {...gridProps}
                   />
                 )}
-                {sheet === "ledger" && (
-                  <SheetGrid
-                    id="ledger"
-                    rows={ledgerRows}
-                    columns={lCols}
-                    getRowId={(tx) => tx.id}
-                    onOpenRow={(tx) => selectHolderById(tx.buyerId)}
-                    emptyMessage="No ledger entries match your search."
-                    {...gridProps}
-                    canWrite={false}
-                  />
-                )}
-                {sheet === "log" && (
-                  <SheetGrid
-                    id="log"
-                    rows={logRows}
-                    columns={logCols}
-                    getRowId={(e) => e.id}
-                    emptyMessage="No register events match your search."
-                    {...gridProps}
-                    canWrite={false}
-                  />
-                )}
-                {sheet === "companies" && (
-                  <SheetGrid
-                    id="companies"
-                    rows={companyRows}
-                    columns={cCols}
-                    getRowId={(h) => h.id}
-                    onOpenRow={openShareholder}
-                    emptyMessage="No registered companies match your search."
-                    {...gridProps}
-                    canWrite={false}
-                  />
-                )}
-                {sheet === "matrix" && (
-                  <SheetGrid
-                    id="matrix"
-                    rows={matrixRows}
-                    columns={mCols}
-                    getRowId={(h) => h.id}
-                    onOpenRow={(row) => {
-                      const found = liveCapTable.shareholders.find((h) => h.id === row.id);
-                      if (found) openShareholder(found);
-                    }}
-                    emptyMessage="No registered companies match your search."
-                    {...gridProps}
-                    canWrite={false}
+                {sheet === "forum" && (
+                  <ForumCommunity
+                    user={user}
+                    registerId={registerInfo.id}
+                    canWrite={canWrite}
+                    onNotice={notify}
                   />
                 )}
               </motion.div>
@@ -1014,7 +887,7 @@ export function Dashboard({
                 </button>
               ))}
             </div>
-            <StatsBar stats={stats} />
+            {sheet === "register" && <StatsBar stats={stats} />}
           </div>
         </div>
       </div>
@@ -1030,64 +903,62 @@ export function Dashboard({
         </button>
       )}
 
-      <AnimatePresence>
-        {forumOpen && (
-          <>
-            <motion.div
-              key="forum-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setForumOpen(false)}
-              className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[2px]"
-            />
-            <motion.aside
-              key="forum-panel"
-              initial={{ x: "100%" }}
-              animate={{ x: 0 }}
-              exit={{ x: "100%" }}
-              transition={{ type: "spring", stiffness: 380, damping: 38 }}
-              className="fixed top-0 right-0 bottom-0 z-[55] flex w-[min(620px,100vw)] flex-col border-l border-black/[0.08] bg-white shadow-2xl"
-              onKeyDown={(e) => e.key === "Escape" && setForumOpen(false)}
-            >
-              <ForumBoard
-                user={user}
-                registerId={registerInfo.id}
-                canWrite={canWrite}
-                forum={forumFeed.forum}
-                onForum={forumFeed.setForum}
-                onNotice={notify}
-                onClose={() => setForumOpen(false)}
-              />
-            </motion.aside>
-          </>
-        )}
-      </AnimatePresence>
-
       <ShareholderDrawer
         holder={holderDrawer}
         register={liveCapTable}
         registerId={registerInfo.id}
         userEmail={user.email}
-        liveTransactions={liveTransactions}
-        trade={TRADING_ENABLED ? tradeFeed.trade : undefined}
-        onTrade={TRADING_ENABLED ? tradeFeed.setTrade : undefined}
+        myHolderId={myHolding?.id ?? null}
+        trade={tradeFeed.trade}
+        onTrade={tradeFeed.setTrade}
         displayOnly={displayOnly}
-        onSelectHolder={setHolderDrawer}
         onClose={closeHolderDrawer}
         onNotice={notify}
+        onOpenInbox={(id) => {
+          setFocusThreadId(id ?? null);
+          setInboxOpen(true);
+        }}
       />
-      <RegistrarChatDrawer
-        open={chatOpen}
-        onOpen={() => setChatOpen(true)}
-        onClose={() => setChatOpen(false)}
-        register={liveCapTable}
+      <InboxDrawer
+        open={inboxOpen}
+        onClose={() => setInboxOpen(false)}
         registerId={registerInfo.id}
-        canWrite={canWrite}
         userEmail={user.email}
-        onExecuteAction={handleExecuteChatAction}
-        onRevertAction={handleRevertChatAction}
+        userName={user.name}
+        trade={tradeFeed.trade}
+        onTrade={tradeFeed.setTrade}
+        onNotice={notify}
+        focusThreadId={focusThreadId}
       />
+      <OfferPeek
+        listing={tradeFeed.trade.listings.find((l) => l.id === peekListingId) ?? null}
+        registerId={registerInfo.id}
+        mine={Boolean(
+          peekListingId &&
+            myHolding &&
+            tradeFeed.trade.listings.find((l) => l.id === peekListingId)?.holderId === myHolding.id
+        )}
+        onClose={() => setPeekListingId(null)}
+        onTrade={tradeFeed.setTrade}
+        onNotice={notify}
+        onOpenInbox={(id) => {
+          setFocusThreadId(id ?? null);
+          setInboxOpen(true);
+        }}
+      />
+      {canWrite && (
+        <RegistrarChatDrawer
+          open={chatOpen}
+          onOpen={() => setChatOpen(true)}
+          onClose={() => setChatOpen(false)}
+          register={liveCapTable}
+          registerId={registerInfo.id}
+          canWrite={canWrite}
+          userEmail={user.email}
+          onExecuteAction={handleExecuteChatAction}
+          onRevertAction={handleRevertChatAction}
+        />
+      )}
 
       <AnimatePresence>
         {canWrite && writeModalOpen && (
@@ -1111,7 +982,9 @@ export function Dashboard({
               <div className="flex items-center justify-between border-b border-black/[0.06] pb-3.5">
                 <div>
                   <h2 className="text-[15px] font-semibold text-neutral-900">Write shareholder entry</h2>
-                  <p className="text-[12px] text-neutral-500">Authorized as {user.email}</p>
+                  <p className="text-[12px] text-neutral-500">
+                    Shares must come from an existing holder. Total capital does not increase. Authorized as {user.email}
+                  </p>
                 </div>
                 <button
                   onClick={() => setWriteModalOpen(false)}
@@ -1143,6 +1016,22 @@ export function Dashboard({
                     />
                   </label>
                 </div>
+                <label className="block">
+                  <span className="mb-1 block text-[11.5px] font-medium text-neutral-600">Deduct shares from *</span>
+                  <select
+                    required
+                    value={fromHolderId}
+                    onChange={(e) => setFromHolderId(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-black/15 bg-white px-2.5 text-[13px] focus:border-[#0a84ff] focus:outline-none"
+                  >
+                    <option value="">Select a holder</option>
+                    {liveCapTable.shareholders.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.displayName} · {fmt.int(h.shares)} shares
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <div className="grid grid-cols-2 gap-3">
                   <label className="block">
                     <span className="mb-1 block text-[11.5px] font-medium text-neutral-600">Number of shares *</span>
@@ -1167,7 +1056,7 @@ export function Dashboard({
                   </label>
                 </div>
                 <label className="block">
-                  <span className="mb-1 block text-[11.5px] font-medium text-neutral-600">E-mail</span>
+                  <span className="mb-1 block text-[11.5px] font-medium text-neutral-600">E-mail (never shown to other shareholders)</span>
                   <input
                     type="email"
                     value={newHolder.email}

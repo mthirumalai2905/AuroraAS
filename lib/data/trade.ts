@@ -12,6 +12,8 @@ export type TradeListing = {
   authorName: string;
   side: TradeSide;
   shares: number;
+  /** Asking price shown on the book. Agreed price is never stored. */
+  price: string;
   note: string;
   active: boolean;
   forumMessageId: string | null;
@@ -31,6 +33,7 @@ export type TradeThread = {
   createdAt: string;
   updatedAt: string;
   posterEmail: string;
+  posterName: string;
   counterpartyEmail: string;
   counterpartyName: string;
   counterpartyHolderId: string | null;
@@ -58,9 +61,16 @@ export function assertWordLimit(text: string) {
   return null;
 }
 
-export function listingIntro(listing: Pick<TradeListing, "holderName" | "side" | "shares" | "note">) {
+export function listingIntro(listing: Pick<TradeListing, "holderName" | "side" | "shares" | "price" | "note">) {
   const verb = listing.side === "sell" ? "selling" : "buying";
-  const head = `${listing.holderName} is ${verb} ${listing.shares.toLocaleString("en-US")} shares.`;
+  const ask = listing.price.trim() ? ` asking ${listing.price.trim()}` : "";
+  const head = `${listing.holderName} is ${verb} ${listing.shares.toLocaleString("en-US")} shares${ask}.`;
   const note = listing.note.trim();
   return note ? `${head}\n\n${note}` : head;
+}
+
+export function formatOffer(listing: Pick<TradeListing, "shares" | "price">) {
+  const shares = listing.shares.toLocaleString("en-US");
+  const price = listing.price.trim();
+  return price ? `${shares} @ ${price}` : `${shares} shares`;
 }

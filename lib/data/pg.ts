@@ -395,6 +395,9 @@ CREATE TABLE IF NOT EXISTS trade_thread_messages (
 );
 CREATE INDEX IF NOT EXISTS trade_thread_messages_thread ON trade_thread_messages (register_id, thread_id, at);
 
+ALTER TABLE trade_listings ADD COLUMN IF NOT EXISTS price TEXT NOT NULL DEFAULT '';
+ALTER TABLE trade_threads ADD COLUMN IF NOT EXISTS poster_name TEXT NOT NULL DEFAULT '';
+
 DO $$ BEGIN
   ALTER TABLE trade_listings ADD CONSTRAINT trade_listings_side_ck CHECK (side IN ('sell','buy'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -404,6 +407,34 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
   ALTER TABLE trade_threads ADD CONSTRAINT trade_threads_status_ck CHECK (status IN ('open','closed'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE TABLE IF NOT EXISTS forum_channels (
+  register_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  topic TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  created_by_email TEXT NOT NULL,
+  created_by_name TEXT NOT NULL,
+  PRIMARY KEY (register_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS forum_channels_slug ON forum_channels (register_id, slug);
+
+CREATE TABLE IF NOT EXISTS forum_posts (
+  register_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  parent_id TEXT,
+  at TEXT NOT NULL,
+  author_email TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  PRIMARY KEY (register_id, id)
+);
+CREATE INDEX IF NOT EXISTS forum_posts_channel ON forum_posts (register_id, channel_id, at DESC);
+CREATE INDEX IF NOT EXISTS forum_posts_parent ON forum_posts (register_id, parent_id, at ASC);
 `;
 
 export function ensureSchema() {
